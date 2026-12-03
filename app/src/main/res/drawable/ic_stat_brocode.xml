@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="64"
+    android:viewportHeight="64">
+
+    <!-- Crisp pure white monochrome 0-0 / < / ~ silhouette for Android status bar & notification circle -->
+    <!-- Left '0' -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M15.25,4.6 A6.95,6.95 0 0,1 22.2,11.55 L22.2,16.05 A6.95,6.95 0 0,1 15.25,23.0 A6.95,6.95 0 0,1 8.3,16.05 L8.3,11.55 A6.95,6.95 0 0,1 15.25,4.6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M15.25,11.55 A2.25,2.25 0 1,1 15.24,11.55 Z" />
+
+    <!-- Center '-' -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M27.7,12.1 L36.3,12.1 Q37.0,12.1 37.0,12.8 L37.0,14.8 Q37.0,15.5 36.3,15.5 L27.7,15.5 Q27.0,15.5 27.0,14.8 L27.0,12.8 Q27.0,12.1 27.7,12.1 Z" />
+
+    <!-- Right '0' -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M48.75,4.6 A6.95,6.95 0 0,1 55.7,11.55 L55.7,16.05 A6.95,6.95 0 0,1 48.75,23.0 A6.95,6.95 0 0,1 41.8,16.05 L41.8,11.55 A6.95,6.95 0 0,1 48.75,4.6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.2" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M48.75,11.55 A2.25,2.25 0 1,1 48.74,11.55 Z" />
+
+    <!-- '<' Nose -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32.0,29.6 L23.8,36.2 L32.0,42.8 L28.9,45.8 L17.8,36.2 L28.9,26.6 Z" />
+
+    <!-- '~' Lips -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M21.0,57.0 C27.3,50.0 41.7,61.6 48.0,54.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+</vector>

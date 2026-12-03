@@ -1,0 +1,1 @@
+Self-contained Ubuntu 24.04 LTS terminal for Android — zero root, Vulkan GPU
