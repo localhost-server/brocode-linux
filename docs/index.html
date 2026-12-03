@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android</title>
+  <meta name="description" content="Download BroCode Linux (v0.1.0) for Android ARM64. Self-contained Ubuntu 24.04.5 LTS Linux terminal with zero root, auto-provisioned Google Antigravity CLI (agy), hardware speakerphone AEC /voice duplex, dynamic sensors/Camera2, and zero-root Vulkan 1.3 GPU compute." />
+  <meta name="keywords" content="BroCode Linux, BroCode Android, Ubuntu 24.04 Android, Android Linux terminal, PRoot Ubuntu APK, Antigravity CLI Android, agy voice Android, Android mic speaker bridge Linux, Vulkan GPU Android Linux, ARM64 Linux terminal" />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" href="https://localhost-server.github.io/brocode-linux/" />
+  <link rel="icon" type="image/png" href="assets/brocode-icon-512.png" />
+  <link rel="apple-touch-icon" href="assets/brocode-icon-512.png" />
+
+  <!-- Open Graph / Social Preview -->
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BroCode Linux" />
+  <meta property="og:title" content="BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android" />
+  <meta property="og:description" content="Run Ubuntu 24.04.5 LTS and Google Antigravity CLI (/voice duplex ready) on Android ARM64 in one standalone APK — zero root, native speakerphone AEC + Bluetooth duplex audio, sensors, Camera2, and Vulkan 1.3 GPU compute." />
+  <meta property="og:url" content="https://localhost-server.github.io/brocode-linux/" />
+  <meta property="og:image" content="https://localhost-server.github.io/brocode-linux/assets/brocode-architecture.png" />
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android" />
+  <meta name="twitter:description" content="Standalone, zero-root Ubuntu 24.04.5 LTS ARM64 terminal for Android with native mic/speakerphone AEC routing, bro-* hardware CLI tools, Vulkan 1.3 GPU compute, and ADB/SSH PC bridge." />
+  <meta name="twitter:image" content="https://localhost-server.github.io/brocode-linux/assets/brocode-architecture.png" />
+
+  <!-- Schema.org SoftwareApplication + FAQPage Structured Data -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "BroCode Linux",
+        "alternateName": "BroCU 24.04 Terminal",
+        "url": "https://localhost-server.github.io/brocode-linux/",
+        "sameAs": [
+          "https://github.com/localhost-server/brocode-linux"
+        ],
+        "image": "https://localhost-server.github.io/brocode-linux/assets/brocode-icon-512.png",
+        "screenshot": [
+          "https://localhost-server.github.io/brocode-linux/assets/brocode-demo.gif",
+          "https://localhost-server.github.io/brocode-linux/assets/brocode-architecture.png"
+        ],
+        "applicationCategory": "DeveloperApplication",
+        "applicationSubCategory": "Linux Terminal & AI Coding Environment",
+        "operatingSystem": "Android 8.0+",
+        "softwareVersion": "0.1.0",
+        "downloadUrl": "https://github.com/localhost-server/brocode-linux/releases/latest",
+        "description": "BroCode Linux is an open-source, self-contained Ubuntu 24.04.5 LTS PRoot terminal for ARM64 Android devices featuring a native Android microphone and speaker bridge (pw-record, pw-play, arecord, aplay, parec, paplay, pactl), auto-provisioned Antigravity CLI (agy), and Android hardware CLI tools.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "BroCode Linux Authors",
+          "url": "https://github.com/localhost-server/brocode-linux"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "Does BroCode Linux require external companion apps, PulseAudio, or root access?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. BroCode Linux bundles its own terminal emulator, Android 10-16 SELinux-compliant PRoot runtime, BusyBox, Ubuntu 24.04.5 LTS ARM64 rootfs, and a native Android AudioRecord/AudioTrack bridge inside a single APK with zero root and zero external apps required."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How does /voice work with Bluetooth earbuds and USB-C headsets?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "BroCode Linux detects all built-in, wired, USB-C, Classic Bluetooth (SCO/A2DP), and Bluetooth LE Audio mics and speakers. When a Classic Bluetooth mic is active, it automatically enters Android communication mode so both your microphone and spoken replies route cleanly through your earbuds instead of falling back to the device speaker."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Why is the APK built for arm64-v8a instead of 32-bit ARM?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Both the bundled Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (agy) require 64-bit architectures (arm64 or amd64) and do not support 32-bit ARM. Virtually all Android phones and tablets shipped since 2018 run 64-bit arm64-v8a."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --card: #121620;
+      --card-alt: #181e2b;
+      --border: rgba(255, 122, 24, 0.24);
+      --primary: #ff7a18;
+      --accent: #fbbf24;
+      --green: #22c55e;
+      --text: #f3f6fc;
+      --muted: #9ca3af;
+      --grad: linear-gradient(135deg, #ff7a18 0%, #f59e0b 100%);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 50% -10%, rgba(255, 122, 24, 0.20), transparent),
+        radial-gradient(ellipse 60% 40% at 85% 15%, rgba(34, 197, 94, 0.08), transparent),
+        var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: #ff9f4d; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .container { max-width: 1060px; margin: 0 auto; padding: 0 20px; }
+
+    /* Navbar */
+    nav {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 20px 0; border-bottom: 1px solid rgba(255,255,255,0.07);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; font-weight: 800; font-size: 20px; color: #fff; text-decoration: none !important; }
+    .brand img { width: 40px; height: 40px; border-radius: 10px; }
+    .nav-links { display: flex; gap: 18px; align-items: center; font-size: 14px; font-weight: 600; flex-wrap: wrap; }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: #fff; text-decoration: none; }
+
+    /* Hero */
+    .hero { text-align: center; padding: 62px 0 42px; }
+    .badge {
+      display: inline-block; padding: 6px 14px; border-radius: 999px;
+      background: rgba(255, 122, 24, 0.14); border: 1px solid rgba(255, 122, 24, 0.35);
+      color: #fed7aa; font-size: 12.5px; font-weight: 700; letter-spacing: 0.3px; margin-bottom: 20px;
+    }
+    h1 {
+      font-size: clamp(30px, 5vw, 50px); font-weight: 900; line-height: 1.14;
+      letter-spacing: -0.02em; max-width: 880px; margin: 0 auto 18px;
+    }
+    h1 span {
+      background: linear-gradient(135deg, #ff7a18 0%, #fbbf24 55%, #22c55e 100%);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p {
+      max-width: 730px; margin: 0 auto 30px; font-size: 17.5px; color: var(--muted);
+    }
+    .cta-grid {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-bottom: 16px;
+    }
+    .btn {
+      display: inline-flex; align-items: center; gap: 9px; padding: 13px 22px;
+      border-radius: 13px; font-weight: 700; font-size: 14.5px; text-decoration: none !important;
+      border: 1px solid var(--border); background: var(--card); color: #fff;
+      transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .btn:hover { transform: translateY(-2px); border-color: #ff7a18; }
+    .btn.primary {
+      background: var(--grad); border-color: transparent; color: #0b0e14;
+      box-shadow: 0 10px 28px rgba(255, 122, 24, 0.34);
+    }
+    .sub-note { font-size: 13px; color: #8b98b0; margin-bottom: 36px; }
+    .demo-frame {
+      max-width: 920px; margin: 0 auto; border-radius: 20px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 22px 60px rgba(0,0,0,0.65);
+    }
+    .demo-frame img { width: 100%; height: auto; display: block; }
+
+    /* Sections */
+    section { padding: 54px 0; border-top: 1px solid rgba(255,255,255,0.06); }
+    h2 { font-size: 28px; font-weight: 800; text-align: center; margin-bottom: 12px; }
+    .sec-sub { text-align: center; color: var(--muted); max-width: 680px; margin: 0 auto 34px; font-size: 15.5px; }
+
+    .features {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 18px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 24px;
+    }
+    .card h3 { font-size: 17.5px; margin-bottom: 8px; color: #fff; }
+    .card p { font-size: 14.5px; color: var(--muted); }
+
+    /* Tables */
+    .dl-table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--border); border-radius: 18px; }
+    table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14.5px; }
+    th, td { padding: 15px 18px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+    th { background: var(--card-alt); color: #dbeafe; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
+    tr:last-child td { border-bottom: none; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--card-alt); padding: 3px 7px; border-radius: 6px; font-size: 13px; color: #e2e8f0;
+      overflow-wrap: anywhere; word-break: break-word;
+    }
+    .wallet-box {
+      display: inline-flex; flex-direction: column; align-items: center; gap: 10px;
+      max-width: 100%; margin-top: 8px;
+    }
+    .wallet-code {
+      display: block; max-width: 100%; padding: 10px 14px; border-radius: 10px;
+      background: #080b12; border: 1px solid var(--border);
+      font-size: 12.5px; line-height: 1.5;
+      overflow-wrap: anywhere; word-break: break-all;
+    }
+    .copy-btn {
+      cursor: pointer; font-family: inherit; font-size: 12.5px; font-weight: 700;
+      padding: 6px 14px; border-radius: 8px;
+      background: var(--card-alt); color: #fff; border: 1px solid var(--border);
+    }
+    .copy-btn:hover { border-color: var(--primary); }
+    .arch-frame {
+      max-width: 980px; margin: 0 auto; border-radius: 18px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 18px 48px rgba(0,0,0,0.55);
+    }
+    .arch-frame img { width: 100%; height: auto; display: block; }
+    .showcase-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: 22px;
+    }
+    .showcase-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 18px; overflow: hidden;
+      display: flex; flex-direction: column;
+    }
+    .showcase-card img { width: 100%; height: auto; display: block; border-bottom: 1px solid var(--border); }
+    .showcase-card .sc-body { padding: 18px 20px; }
+    .showcase-card h3 { font-size: 16.5px; margin-bottom: 6px; color: #fff; }
+    .showcase-card p { font-size: 13.8px; color: var(--muted); }
+    pre {
+      background: #080b12; border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 18px; overflow-x: auto; font-size: 13px; color: #e2e8f0; margin-top: 12px;
+    }
+
+    /* FAQ */
+    details {
+      background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px 20px; margin-bottom: 12px;
+    }
+    summary { font-weight: 700; cursor: pointer; font-size: 15.5px; color: #fff; }
+    details p { margin-top: 10px; font-size: 14.5px; color: var(--muted); }
+
+    footer {
+      text-align: center; padding: 40px 0 54px; border-top: 1px solid rgba(255,255,255,0.06);
+      color: #8b98b0; font-size: 13.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <nav>
+      <a class="brand" href="#">
+        <img src="assets/brocode-icon-512.png" alt="BroCode Linux Logo" />
+        <span>BroCode Linux</span>
+      </a>
+      <div class="nav-links">
+        <a href="#features">Features</a>
+        <a href="#demos">Demos</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#downloads">Downloads</a>
+        <a href="#agent-plugin">AI Plugin</a>
+        <a href="#howto">How to Use</a>
+        <a href="#faq">FAQ</a>
+        <a href="https://github.com/localhost-server/brocode-linux" target="_blank" rel="noopener">GitHub &nearr;</a>
+      </div>
+    </nav>
+
+    <header class="hero">
+      <div class="badge">v0.1.0 &bull; Open Source (Apache-2.0) &bull; Android 8.0+</div>
+      <h1>Self-Contained <span>Ubuntu 24.04 Linux</span> on Android</h1>
+      <p>Run a full Ubuntu 24.04.5 LTS terminal and Google Antigravity CLI (<code>agy</code>) directly on your Android phone or tablet — with native speakerphone AEC + Bluetooth duplex voice streaming, dynamic sensors &amp; Camera2, zero-root Vulkan 1.3 GPU compute, and zero external companion apps.</p>
+
+      <div class="cta-grid">
+        <a class="btn primary" href="https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk">Download Android APK</a>
+        <a class="btn" href="https://github.com/localhost-server/brocode-linux" target="_blank" rel="noopener">View Source on GitHub &nearr;</a>
+        <a class="btn" href="#howto">How to Use &amp; PC Bridge</a>
+      </div>
+      <div class="sub-note">100% Free &amp; Ad-Free &bull; Obtainium Auto-Update Ready &bull; Checksummed GitHub Releases</div>
+
+      <div class="demo-frame">
+        <img src="assets/brocode-demo.gif" alt="BroCode Linux (BroCU) Animated Terminal Demo: bro-audio devices, /voice Bluetooth Duplex, and Live Two-Way SSH1 Tab Mirroring" />
+      </div>
+    </header>
+
+    <section id="features">
+      <h2>Engineered for Real Mobile Development</h2>
+      <p class="sec-sub">Everything needed to run a serious Linux + AI coding terminal natively on Android, with zero external companion apps.</p>
+      <div class="features">
+        <div class="card">
+          <h3>Self-Contained Ubuntu 24.04.5 LTS</h3>
+          <p>Bundles Android 10–16 SELinux-compliant PRoot (<code>AOXP</code> + 64KB-page fallback), static BusyBox, and Ubuntu 24.04.5 ARM64 rootfs inside one APK with <code>sudo</code>, <code>apt</code>/<code>pkg</code>, and <code>pip</code> ready immediately.</p>
+        </div>
+        <div class="card">
+          <h3>Native Android Audio Bridge (<code>/voice</code> Duplex)</h3>
+          <p>Streams Android <code>AudioRecord</code> (HW AEC &amp; NS) and low-latency <code>AudioTrack</code> into Ubuntu via drop-in <code>pw-record</code>, <code>pw-play</code>, <code>arecord</code>, <code>aplay</code>, <code>parec</code>, <code>paplay</code>, and <code>pactl</code> — with automatic Bluetooth SCO/BLE duplex <strong>and</strong> native <code>16 kHz VOIP_RX</code> hardware speakerphone AEC so <code>/voice duplex on</code> works cleanly even without headphones.</p>
+        </div>
+        <div class="card">
+          <h3>Auto-Provisioned Antigravity CLI (<code>agy</code>) + Plugin</h3>
+          <p>Automatically provisions <code>git</code>, <code>curl</code>, <code>python3</code>, timezone sync, Google Antigravity CLI, and a built-in global <code>brocode-android</code> plugin with your live auto-detected device profile (SoC, Vulkan GPU, cameras, sensors) so <code>agy</code> natively controls Android hardware on turn 1.</p>
+        </div>
+        <div class="card">
+          <h3>AMOLED Custom UI &amp; Multi-Tab (<code>BroCU</code>)</h3>
+          <p>Native <code>TerminalView</code> with on-demand immersive full screen, permanently visible <code>+</code> tab bar with auto-scroll &amp; right-neighbor close focus, <strong>unlimited 2D HSV color pickers</strong> for Borders, UI Text, Terminal Text, Prompt (<code>bro@localhost</code>), &amp; Background, plus <strong><code>0%–100%</code> stepped transparency</strong> (<code>100%</code> = pure-text AMOLED mode).</p>
+        </div>
+        <div class="card">
+          <h3>Dynamic Device Sensors, Camera2 &amp; GPS</h3>
+          <p>Auto-discovers every sensor on your device (<code>bro-sensor</code> JSON &amp; real-time NDJSON streams with zero idle battery drain), captures Camera2 JPEG photos (<code>bro-camera photo</code>), queries GPS/fused location (<code>bro-location</code>), and summarizes all hardware via <code>bro-hardware</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Zero-Root Vulkan 1.3 GPU &amp; Native Compute</h3>
+          <p>Includes a 16 KB page-aligned native engine (<code>libbro_compute.so</code>) outside PRoot with direct <code>/system/lib64/libvulkan.so</code> GPU compute (<code>bro-gpu</code>: <strong>351 GFLOP/s</strong> Adreno 830 / <strong>150 GFLOP/s</strong> Mali-G615), zero-PRoot NEON/filesystem offload (<code>bro-native</code>), and all-core wake-lock builds (<code>bro-boost</code> — full 8-core <code>clang -O3</code> C builds like <code>zstd</code> in <strong>6.35s</strong>).</p>
+        </div>
+        <div class="card">
+          <h3>Built-In Android Hardware CLI (<code>bro-*</code>)</h3>
+          <p>Bridge Linux scripts to Android over loopback: <code>bro-audio</code>, <code>bro-boost</code>, <code>bro-gpu</code>, <code>bro-native</code>, <code>bro-open</code>, <code>bro-clipboard-get/set</code>, <code>bro-volume</code>, <code>bro-tts-speak</code>, <code>bro-torch</code>, <code>bro-toast</code>, <code>bro-notification</code>, and <code>bro-wake-lock</code>.</p>
+        </div>
+        <div class="card">
+          <h3>Wi-Fi SSH, Zero-USB Wireless ADB &amp; PC Bridge</h3>
+          <p>Built-in <strong>Wi-Fi SSH (:8022)</strong> with live two-way <code>SSH1</code>/<code>SSH2</code> tab mirroring, <strong>Wireless ADB</strong> (Android 11+ notification pairing &amp; 1-tap <code>tcpip</code> port restart), opt-in <code>/sdcard</code> isolation, and auto-discovering <code>brocu.sh</code> (ports <code>5000–6000</code>).</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="demos">
+      <h2>Feature Walkthroughs in Action</h2>
+      <p class="sec-sub">Watch Wi-Fi SSH two-way tab mirroring and zero-USB Wireless ADB (with Do Not Disturb notification pairing &amp; automatic LAN discovery across ports <code>5000–6000</code>).</p>
+      <div class="showcase-grid">
+        <div class="showcase-card">
+          <img src="assets/brocode-ssh-mirror.gif" alt="BroCode Linux Wi-Fi SSH Server and Live Two-Way SSH1 Tab Mirroring" loading="lazy" />
+          <div class="sc-body">
+            <h3>Wi-Fi SSH (:8022) &amp; Live Two-Way <code>SSH1</code> Tabs</h3>
+            <p>Flip <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> ON for instant password-protected OpenSSH on your LAN — no ADB needed. Interactive PC sessions stream two-way into cyan <code>SSH1</code>/<code>SSH2</code> tabs that stay open until you tap <code>&times;</code>.</p>
+          </div>
+        </div>
+        <div class="showcase-card">
+          <img src="assets/brocode-wireless-adb.gif" alt="BroCode Linux Zero-USB Wireless ADB DND-Safe Notification Pairing and brocu.sh 5000-6000 LAN Scan" loading="lazy" />
+          <div class="sc-body">
+            <h3>Zero-USB Wireless ADB &amp; <code>5000–6000</code> LAN Scan</h3>
+            <p>Auto-detects Android 11–16 Wireless debugging ports via mDNS, pairs right inside <strong>BroCU</strong>&apos;s notification shade (even with Do Not Disturb on), locks a fixed TCP port, and auto-reconnects after Wi-Fi IP changes via <code>./brocu.sh scan</code>.</p>
+          </div>
+        </div>
+        <div class="showcase-card">
+          <img src="assets/brocode-ui-sensors.gif" alt="BroCode Linux AMOLED 100% Transparent Custom UI, 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan 1.3 GPU" loading="lazy" />
+          <div class="sc-body">
+            <h3>AMOLED Custom UI, Sensors, Camera2 &amp; Vulkan GPU</h3>
+            <p>Pick any color via the 2D HSV picker (UI, Terminal Text, <code>bro@localhost</code> prompt), dial transparency up to <code>100%</code> pure-text AMOLED mode, and access live NDJSON sensors (<code>bro-sensor</code>), Camera2 photos (<code>bro-camera</code>), and Vulkan 1.3 GPU compute (<code>bro-gpu</code>).</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="architecture">
+      <h2>How BroCode Linux Is Built</h2>
+      <p class="sec-sub">Four cleanly isolated layers bridging Android's audio &amp; hardware APIs directly into an unmodified Ubuntu 24.04.5 LTS ARM64 userland.</p>
+      <div class="arch-frame">
+        <img src="assets/brocode-architecture.png" alt="BroCode Linux System Architecture Diagram" loading="lazy" />
+      </div>
+    </section>
+
+    <section id="downloads">
+      <h2>Direct Official Downloads (v0.1.0)</h2>
+      <p class="sec-sub">All official releases are published and SHA-256 checksummed on GitHub Releases.</p>
+      <div class="dl-table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Package</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Android 8.0+ (ARM64)</strong></td>
+              <td><a href="https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk"><strong>brocode-linux-0.1.0-arm64.apk</strong></a></td>
+              <td><code>arm64-v8a</code> standalone APK (Ubuntu 24.04.5 LTS + PRoot + native audio bridge; Obtainium supported)</td>
+            </tr>
+            <tr>
+              <td><strong>PC Bridge Script (Linux / macOS / WSL)</strong></td>
+              <td><a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><strong>brocu.sh</strong></a></td>
+              <td>Standalone PC &harr; Android bridge (USB/Wireless ADB auto-scan <code>5000–6000</code>, PTY shell, tab mirror, exec &amp; key-auth SSH)</td>
+            </tr>
+            <tr>
+              <td><strong>SHA-256 Checksums</strong></td>
+              <td><a href="https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt"><strong>SHA256SUMS.txt</strong></a></td>
+              <td>APK Signing Cert SHA-256: <code>54d03d1782584047efb8c633b14164d4a37a355133b0c396bc4c30b564abb4ed</code></td>
+            </tr>
+            <tr>
+              <td><strong>Source Code</strong></td>
+              <td><a href="https://github.com/localhost-server/brocode-linux" target="_blank" rel="noopener"><strong>GitHub Repository &nearr;</strong></a></td>
+              <td>Full Kotlin, Jetpack Compose, PRoot launcher, <code>brocu.sh</code>, and <code>agent-plugin/</code> source under Apache-2.0</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="agent-plugin">
+      <h2>PC AI Agent Plugin (<code>agy</code> &amp; Claude Code)</h2>
+      <p class="sec-sub">Let Antigravity (<code>agy</code>) or Claude Code on your PC use your connected Android phones &amp; tablets natively — persistent PTY shells, <code>bro-boost</code> build offload (<code>linux/amd64</code> cross-compilation), file sync, and live hardware/GPU control via 12 pure-Python MCP tools.</p>
+      <div class="features" style="margin-bottom:20px;">
+        <div class="card">
+          <h3>1. Zero-Effort Setup (Ask Your AI Agent)</h3>
+          <p>Open <strong>Antigravity (<code>agy</code>)</strong> or <strong>Claude Code</strong> on your PC and paste:<br /><br />
+          <code>Check https://github.com/localhost-server/brocode-linux and set up the BroCode Linux agent plugin on this PC.</code></p>
+        </div>
+        <div class="card">
+          <h3>2. One-Line Install &amp; <code>brocode</code> PC CLI</h3>
+          <p>Auto-detects installed <code>agy</code> and/or <code>claude</code>, installs the shared <code>brocode-linux</code> skill + 12-tool stdio MCP server + <code>~/.local/bin/brocode</code> CLI (or load directly via <code>claude --plugin-dir ./agent-plugin</code>). Pure Python 3 stdlib — zero pip installs.</p>
+        </div>
+      </div>
+      <div class="card">
+<pre># Install for Antigravity (agy), Claude Code, and the `brocode` PC CLI:
+git clone https://github.com/localhost-server/brocode-linux.git
+./brocode-linux/agent-plugin/install.sh          # Auto-detect (or: --agy | --claude | --all | --cli-only)
+
+# Quick `brocode` PC CLI usage (same auto-discovery as the 12 brocode_* MCP tools):
+brocode devices                                  # Auto-discover Android devices (USB/Wireless ADB or LAN)
+brocode shell --tab                              # Interactive Ubuntu PTY (--tab mirrors live on Android)
+brocode exec -d oneplus "bro-gpu info"           # Run a one-shot command on a specific device
+brocode build . -- "GOOS=linux GOARCH=amd64 go build -o bin/app ." --pull bin/app</pre>
+      </div>
+    </section>
+
+    <section id="howto">
+      <h2>How to Use</h2>
+      <p class="sec-sub">Run Ubuntu 24.04 directly on your Android device, attach your PC terminal over Wi-Fi/ADB, or let AI agents offload builds.</p>
+      <div class="features" style="margin-bottom:20px;">
+        <div class="card">
+          <h3>1. On Android (Terminal &amp; Full-Screen)</h3>
+          <p>Install the APK and grant <strong>Microphone</strong> &amp; <strong>Notifications</strong>. Tap the fullscreen icon at the far right of the extra-keys bar anytime for edge-to-edge full screen (swipe down from the top edge to reveal tabs). Open <strong>&#8942; &rarr; Audio (Mic &amp; Speakers)</strong> anytime to switch built-in, USB-C, or Bluetooth mics and speakers.</p>
+        </div>
+        <div class="card">
+          <h3>2. Wi-Fi SSH, Storage &amp; Backups</h3>
+          <p>Open <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> and flip the toggle ON to connect from any PC on the same Wi-Fi via <code>ssh -p 8022 bro@&lt;wifi-ip&gt;</code> with an auto-generated password. Enable <strong>Stream SSH to Tabs</strong> to auto-open live two-way <code>SSH1</code>/<code>SSH2</code> tabs mirroring each interactive PC session (staying open until you tap <code>&times;</code>), or toggle it OFF for background-only SSH. Enable <strong>&#8942; &rarr; Storage (/sdcard)</strong> anytime to mount shared files at <code>~/storage/*</code>.</p>
+        </div>
+        <div class="card">
+          <h3>3. Zero-USB Wireless ADB &amp; PC Bridge (<code>brocu.sh</code>)</h3>
+          <p>On Android 11+, open <strong>&#8942; &rarr; Wireless ADB</strong> to pair once from the notification shade and restart ADB onto a fixed port (<code>5000–6000</code>) with no USB cable. On your PC, <a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><code>brocu.sh</code></a> auto-discovers IP changes over Wi-Fi (<code>scan</code>), filters for BroCode Linux with a multi-device picker, and supports interactive PTY shells, exec, screen capture, and key-auth OpenSSH.</p>
+        </div>
+      </div>
+      <div class="card">
+<pre># Quick bro-* Command Syntax (Inside BroCode Linux on Android):
+# — Audio &amp; Device Controls —
+bro-volume                                  # Read all stream volumes + percent (JSON)
+bro-volume 50%                              # Set music (default) to 50% (also: +10%, -10%, up, down, mute, max)
+bro-volume ring 80%                         # Set specific stream (music|ring|notification|alarm|system|call)
+bro-audio devices                           # List built-in, USB-C &amp; Bluetooth mics/speakers
+bro-audio mic auto &amp;&amp; bro-audio speaker 3   # Switch active mic/speaker (or run: bro-audio test)
+bro-audio test-mic 3 --playback             # Live terminal mic VU meter (+ optional playback)
+bro-tts-speak "Build finished"              # Speak text aloud via Android TTS
+bro-torch toggle                            # Control camera flashlight (on | off | toggle | status)
+bro-vibrate 300                             # Vibrate device for 300 ms (or: bro-vibrate -d 300)
+
+# — UI, Clipboard, Sharing &amp; System Info —
+bro-toast "Deploy done"                     # Show an Android toast message
+bro-notification -t "Build" -c "APK ready"  # Post a system notification
+bro-open https://github.com                 # Open URL in Android browser (alias: xdg-open)
+bro-clipboard-get                           # Print Android clipboard (set: bro-clipboard-set "text")
+bro-share report.txt                        # Share text or text-file contents via Android Share sheet
+bro-battery-status                          # Battery %, charging state &amp; temperature (JSON)
+bro-wifi-connectioninfo                     # Wi-Fi IP, SSID, RSSI &amp; link speed (JSON)
+
+# — Sensors, Camera2, Location &amp; Native/Vulkan Compute —
+bro-hardware                                # Full device summary (CPU, GPU, cameras, sensors, perms)
+bro-sensor list                             # List all sensors on this device
+bro-sensor read gyro --json                 # Single JSON snapshot (acc, gyro, light, pressure, all)
+bro-sensor stream acc -n 10 --delay game    # Live NDJSON stream (auto-unregisters, zero idle drain)
+bro-camera info                             # List Camera2 lenses (run 'bro-camera grant' first)
+bro-camera photo desk.jpg --facing back --width 1280  # Capture auto-exposed JPEG photo
+bro-location --provider auto --timeout 8    # Fetch GPS/network/fused JSON (run 'bro-location grant' first)
+bro-boost &lt;cmd&gt;                             # Wrap ANY command (make, cargo build, python3 train.py, ffmpeg, gradlew)
+                                            #   with CPU/Wi-Fi wake locks + all-core flags (run 'bro-boost --info' for details)
+bro-gpu bench 1024                          # Zero-root Vulkan 1.3 GPU vs NEON CPU benchmark
+bro-native fsbench /usr/lib --hash          # Zero-PRoot raw-syscall directory &amp; hash benchmark
+bro-setup-storage                           # Opt-in mount /sdcard -&gt; ~/storage/* (bro-unlink-storage to isolate)
+agy                                         # Launch Google Antigravity CLI (run /voice to talk)
+
+# — Standalone PC Bridge Script (`brocu.sh` — Linux / macOS / WSL, requires adb + curl + python3) —
+# Direct download (current directory):
+curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o brocu.sh &amp;&amp; chmod +x brocu.sh
+# Or install globally on PATH as `brocu`:
+mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o ~/.local/bin/brocu &amp;&amp; chmod +x ~/.local/bin/brocu
+
+# Commands (supports global flags before command: -s/--serial &lt;id&gt;, -p/--port &lt;port&gt;, --ports 5000-6000):
+./brocu.sh scan [--all]                  # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)
+./brocu.sh devices                       # List online ADB devices &amp; show which have BroCode Linux
+./brocu.sh shell [--tab]                 # Attach interactive Ubuntu PTY (--tab mirrors live on Android)
+./brocu.sh open                          # Wake/launch BroCode Linux on Android &amp; print bridge health
+./brocu.sh status                        # Inspect hardware, RAM, disk, storage, audio bridge &amp; agy status
+./brocu.sh -s &lt;id&gt; exec "uname -a"       # Run a Linux command inside Android Ubuntu (-s optional if 1 device)
+./brocu.sh send "ls -la ~"               # Type a command live onto the visible Android terminal tab
+./brocu.sh screen                        # Read current visible transcript from the Android terminal tab
+./brocu.sh install-agy                   # Install/update official ARM64 Google Antigravity CLI (agy)
+./brocu.sh ssh-setup                     # Key-auth OpenSSH on :8022 -&gt; ssh -p 8022 bro@127.0.0.1 (or VS Code)
+# Env vars: BROCODE_ADB_SERIAL · BROCODE_BRIDGE_PORT · BROCODE_ADB_PORT_RANGE · BROCODE_NO_AUTO_SCAN=1</pre>
+      </div>
+    </section>
+
+    <section id="faq">
+      <h2>Frequently Asked Questions</h2>
+      <p class="sec-sub">Common questions about BroCode Linux, voice routing, and device compatibility.</p>
+      <details open>
+        <summary>Does BroCode Linux require external companion apps, PulseAudio, or root?</summary>
+        <p>No. BroCode Linux is completely standalone. It embeds its own terminal emulator, SELinux-compliant PRoot binary, BusyBox, Ubuntu 24.04.5 LTS rootfs, native Android audio bridge (with hardware speakerphone AEC &amp; Bluetooth duplex), and Vulkan 1.3 compute engine inside one APK.</p>
+      </details>
+      <details>
+        <summary>How do I switch between device mic/speaker, Bluetooth earbuds, or USB-C headsets?</summary>
+        <p>Open <strong>&#8942; &rarr; Audio (Mic &amp; Speakers)</strong> inside the app (or run <code>bro-audio devices</code>). Auto mode automatically prefers connected Bluetooth/USB/wired headsets and enables Android communication duplex mode for Classic Bluetooth earbuds so both your mic and spoken replies stay on your earbuds. You can also check the Live Hardware Routing panel to verify which physical mic is hearing you.</p>
+      </details>
+      <details>
+        <summary>Why is there only an ARM64 APK and no 32-bit ARM build?</summary>
+        <p>Both the bundled Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (<code>agy</code>) require 64-bit architectures (<code>arm64</code> or <code>amd64</code>). Virtually all modern Android phones and tablets since 2018 run 64-bit <code>arm64-v8a</code>.</p>
+      </details>
+      <details>
+        <summary>Does the bundled Ubuntu 24.04 stay static or receive updates?</summary>
+        <p>The bundled <code>ubuntu-rootfs.bin</code> (~29 MB) is only used on first boot for fast offline extraction. Once unpacked, it is a live Ubuntu 24.04 LTS APT installation connected to Canonical&apos;s official <code>ports.ubuntu.com</code> repos (supported through 2029). Run <code>pkg upgrade</code> anytime for Ubuntu package &amp; security updates — updating the BroCode Linux APK keeps your container and <code>/home/bro</code> intact.</p>
+      </details>
+      <details>
+        <summary>How does zero-USB Wireless ADB work, and what about Android 10 or older?</summary>
+        <p>On Android 11–16, open <strong>&#8942; &rarr; Wireless ADB</strong>, tap <strong>PAIR</strong> once, and enter Android&apos;s 6-digit Wireless debugging code straight in BroCU&apos;s notification (even with Do Not Disturb on). BroCU restarts ADB onto a fixed port (e.g. <code>5556</code> or <code>5558</code>) and Android remembers your pairing across toggles, Wi-Fi switches, and reboots. On Android 8–10 without built-in Wireless debugging, plug into USB once and run <code>adb tcpip 5556</code> (or use <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> directly with zero ADB).</p>
+      </details>
+      <details>
+        <summary>Can Ubuntu access my personal files in /sdcard automatically?</summary>
+        <p>No. <code>/sdcard</code> is isolated from the container by default. You can opt in anytime via <strong>&#8942; &rarr; Storage (/sdcard)</strong> or <code>bro-setup-storage</code>, and BroCode includes a built-in recursive-<code>rm</code> guard to protect root and shared Android storage.</p>
+      </details>
+    </section>
+
+    <section id="support">
+      <h2>Support Ongoing Development</h2>
+      <p class="sec-sub">BroCode Linux is 100% free, open-source, and ad-free. If it powers your mobile workflow, you can support ongoing development:</p>
+      <div class="card" style="text-align:center;">
+        <p style="margin-bottom:16px;">
+          <a class="btn primary" href="https://ko-fi.com/kaliansh" target="_blank" rel="noopener">Support on Ko-fi &nearr;</a>
+        </p>
+        <div class="wallet-box">
+          <span style="font-size:13.5px;color:var(--muted);"><strong>EVM / ERC20 / BEP20 (ETH / USDT / USDC):</strong></span>
+          <code class="wallet-code" id="evm-addr">0x9d7fa4d4b1daad6464d64851fa021f49f6e54836</code>
+          <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText('0x9d7fa4d4b1daad6464d64851fa021f49f6e54836');this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Address',1800);">Copy Address</button>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <p>&copy; 2026 BroCode Linux Authors. Open-source under Apache-2.0 at <a href="https://github.com/localhost-server/brocode-linux">github.com/localhost-server/brocode-linux</a>.</p>
+      <p style="margin-top:6px;font-size:12px;">Ubuntu&reg; is a registered trademark of Canonical Ltd. Google&reg; and Antigravity are trademarks of Google LLC. BroCode Linux is an independent open-source project.</p>
+    </footer>
+  </div>
+</body>
+</html>

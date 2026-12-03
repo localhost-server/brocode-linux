@@ -1,0 +1,20 @@
+{
+  "name": "brocode-linux",
+  "version": "0.1.0",
+  "description": "Connect Claude Code on your PC directly to Android devices running BroCode Linux (Ubuntu 24.04 ARM64) via native MCP tools for persistent PTY shells, remote build offload, linux/amd64 cross-compilation, file sync, and Android hardware/GPU control.",
+  "author": {
+    "name": "BroCode Linux",
+    "url": "https://localhost-server.github.io/brocode-linux/"
+  },
+  "homepage": "https://localhost-server.github.io/brocode-linux/",
+  "repository": "https://github.com/localhost-server/brocode-linux",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "brocode": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/brocode_mcp.py"
+      ]
+    }
+  }
+}

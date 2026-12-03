@@ -1,0 +1,13 @@
+{
+  "name": "brocode-linux",
+  "displayName": "BroCode Linux",
+  "version": "0.1.0",
+  "description": "Connect Antigravity (agy) and Claude Code on your PC directly to Android devices running BroCode Linux (Ubuntu 24.04 ARM64) via 12 native MCP tools for persistent PTY shells, remote build offload, linux/amd64 cross-compilation, file sync, and Android hardware/GPU control.",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "BroCode Linux",
+    "url": "https://localhost-server.github.io/brocode-linux/"
+  },
+  "homepage": "https://localhost-server.github.io/brocode-linux/",
+  "repository": "https://github.com/localhost-server/brocode-linux"
+}

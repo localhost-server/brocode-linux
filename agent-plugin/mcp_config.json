@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "brocode": {
+      "command": "python3",
+      "args": [
+        "scripts/brocode_mcp.py"
+      ]
+    }
+  }
+}

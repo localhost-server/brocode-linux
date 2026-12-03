@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Larger Monospace Terminal '0-0' (width 17.5, height 22.0; stroke 3.6 -> inner rx=6.95) -->
+    <!-- Left '0' (x=28.5..46.0, y=24.8..46.8, center=37.25, 35.8) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M37.25,26.6 A6.95,6.95 0 0,1 44.2,33.55 L44.2,38.05 A6.95,6.95 0 0,1 37.25,45.0 A6.95,6.95 0 0,1 30.3,38.05 L30.3,33.55 A6.95,6.95 0 0,1 37.25,26.6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M37.25,33.75 A2.05,2.05 0 1,1 37.24,33.75 Z" />
+
+    <!-- Center '-' Hyphen (10.0 x 3.4, vertically aligned with larger 0s at y=35.8) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49.7,34.1 L58.3,34.1 Q59.0,34.1 59.0,34.8 L59.0,36.8 Q59.0,37.5 58.3,37.5 L49.7,37.5 Q49.0,37.5 49.0,36.8 L49.0,34.8 Q49.0,34.1 49.7,34.1 Z" />
+
+    <!-- Right '0' (x=62.0..79.5, y=24.8..46.8, center=70.75, 35.8) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M70.75,26.6 A6.95,6.95 0 0,1 77.7,33.55 L77.7,38.05 A6.95,6.95 0 0,1 70.75,45.0 A6.95,6.95 0 0,1 63.8,38.05 L63.8,33.55 A6.95,6.95 0 0,1 70.75,26.6 Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.6" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70.75,33.75 A2.05,2.05 0 1,1 70.74,33.75 Z" />
+
+    <!-- BroCode Orange '<' Prompt Chevron (right edge touching exact center x=54.0) -->
+    <path
+        android:fillColor="#FF7A18"
+        android:pathData="M54.0,51.6 L45.8,58.2 L54.0,64.8 L50.9,67.8 L39.8,58.2 L50.9,48.6 Z" />
+
+    <!-- Monospace '~' Tilde (Option B: center x=56.5, lowered +3.0) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43.0,79.0 C49.3,72.0 63.7,83.6 70.0,76.6"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.5" />
+</vector>
