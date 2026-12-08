@@ -767,6 +767,7 @@ class UbuntuContainerManager(private val context: Context) {
     private fun ensureBroUserProvisioned() {
         val broMarker = File(supportDir, USER_BRO_MARKER)
         if (broMarker.exists() && File(rootfsDir, "home/bro/.bashrc").exists()) {
+            ensureSshPromptInBashrc()
             return
         }
         val setupCmd = """
@@ -791,8 +792,33 @@ class UbuntuContainerManager(private val context: Context) {
         val res = execCommand(command = setupCmd, cwd = "/root", timeoutSec = 60L, user = "root")
         if (res.exitCode == 0) {
             broMarker.writeText("bro:1000\n")
+            ensureSshPromptInBashrc()
         } else {
             Log.w(TAG, "Provisioning user bro warning (${res.exitCode}): ${res.stderr}")
+        }
+    }
+
+    private fun ensureSshPromptInBashrc() {
+        val bashrc = File(rootfsDir, "home/bro/.bashrc")
+        if (!bashrc.exists()) return
+        try {
+            val content = bashrc.readText()
+            if (content.contains("# BroCode SSH prompt")) return
+            val snippet = "\n" + """
+                # BroCode SSH prompt: show connected device IP instead of localhost over SSH
+                if [ -n "${'$'}{SSH_CONNECTION:-}" ]; then
+                  _bro_ssh_ip="${'$'}{SSH_CONNECTION#* * }"
+                  _bro_ssh_ip="${'$'}{_bro_ssh_ip%% *}"
+                  _bro_ssh_ip="${'$'}{_bro_ssh_ip#::ffff:}"
+                  if [ -n "${'$'}_bro_ssh_ip" ]; then
+                    PS1="${'$'}{PS1//\\h/${'$'}_bro_ssh_ip}"
+                  fi
+                  unset _bro_ssh_ip
+                fi
+            """.trimIndent() + "\n"
+            bashrc.appendText(snippet)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to update .bashrc SSH prompt: ${e.message}")
         }
     }
 

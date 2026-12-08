@@ -346,7 +346,7 @@ object BroSshManager {
                 if (TerminalHub.isReady.value) {
                     val mgr = TerminalHub.getManager(appCtx)
                     mgr.execCommand(
-                        command = "pkill -x sshd 2>/dev/null || true; rm -f /home/bro/.ssh/sshd.pid",
+                        command = "pkill -x sshd 2>/dev/null || true; pkill -f '[s]shd: |[s]shd-session|[b]ro-ssh-mirror' 2>/dev/null || true; rm -f /home/bro/.ssh/sshd.pid",
                         timeoutSec = 15L,
                         user = "root"
                     )
@@ -614,8 +614,16 @@ object BroSshManager {
             MAX_BACKLOG = 65536
             MAX_OUT_BUF = 262144
 
+            stop_requested = False
+
+            def on_term_signal(_signum=None, _frame=None):
+                global stop_requested
+                stop_requested = True
+
             sync_winsz()
             signal.signal(signal.SIGWINCH, sync_winsz)
+            signal.signal(signal.SIGTERM, on_term_signal)
+            signal.signal(signal.SIGHUP, on_term_signal)
 
             old_tty = None
             try:
@@ -692,7 +700,7 @@ object BroSshManager {
                 return True
 
             try:
-                while True:
+                while not stop_requested:
                     watch = [0, master_fd, srv]
                     wwatch = []
                     if mirror_sock is not None:
