@@ -28,14 +28,26 @@ import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+data class TabAttachEndpoint(
+    val tabId: Int,
+    val label: String,
+    val port: Int,
+    val token: String,
+)
 
 data class SessionTab(
     val id: Int,
     val label: String,
     val session: TerminalSession,
     val isSshMirror: Boolean = false,
+    val attachPort: Int? = null,
+    val attachToken: String? = null,
 )
 
 data class RemoteJobEntry(
@@ -165,6 +177,8 @@ object TerminalHub {
     private var nextLocalTabNum = 1
     private var nextBroTabNum = 1
     private var nextSshTabNum = 1
+    private val brokerWaiters = ConcurrentHashMap<Int, CompletableFuture<TabAttachEndpoint?>>()
+    private val tabRemoteAttachCounts = ConcurrentHashMap<Int, AtomicInteger>()
 
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
@@ -228,6 +242,9 @@ object TerminalHub {
             _activeTabId.value = 0
             terminalViewRef = null
             pendingSessionInputs.clear()
+            brokerWaiters.values.forEach { it.complete(null) }
+            brokerWaiters.clear()
+            tabRemoteAttachCounts.clear()
             nextTabId = 1
             nextLocalTabNum = 1
             nextBroTabNum = 1
@@ -397,7 +414,7 @@ object TerminalHub {
 
         val tabId = nextTabId++
         val label = if (isBroTab) "BTab${nextBroTabNum++}" else "Tab${nextLocalTabNum++}"
-        val session = mgr.createInteractiveSession(sessionClient)
+        val session = mgr.createInteractiveSession(tabId, sessionClient)
         val newTab = SessionTab(
             id = tabId,
             label = label,
@@ -414,6 +431,88 @@ object TerminalHub {
         appContext?.let { BroCodeLinuxService.refreshNotification(it) }
         return newTab
     }
+
+    fun registerTabBroker(tabId: Int, port: Int, token: String): Boolean {
+        val matching = _tabs.value.firstOrNull { it.id == tabId } ?: return false
+        _tabs.value = _tabs.value.map {
+            if (it.id == tabId) it.copy(attachPort = port, attachToken = token) else it
+        }
+        val endpoint = TabAttachEndpoint(tabId = tabId, label = matching.label, port = port, token = token)
+        brokerWaiters.remove(tabId)?.complete(endpoint)
+        return true
+    }
+
+    fun openBroTabAndAwaitBroker(cols: Int = 80, rows: Int = 24, timeoutMs: Long = 10_000L): TabAttachEndpoint? {
+        val createdFuture = CompletableFuture<Pair<SessionTab, CompletableFuture<TabAttachEndpoint?>>?>()
+        mainHandler.post {
+            val tab = createNewTab(isBroTab = true)
+            if (tab == null) {
+                createdFuture.complete(null)
+            } else {
+                val waiter = brokerWaiters.computeIfAbsent(tab.id) { CompletableFuture() }
+                if (tab.session.emulator == null) {
+                    try {
+                        tab.session.initializeEmulator(cols.coerceIn(20, 500), rows.coerceIn(5, 200))
+                    } catch (_: Exception) {}
+                }
+                createdFuture.complete(tab to waiter)
+            }
+        }
+        val pair = try {
+            createdFuture.get(5_000L, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val (tab, waiter) = pair
+        _tabs.value.firstOrNull { it.id == tab.id }?.let { live ->
+            if (live.attachPort != null && live.attachToken != null) {
+                return TabAttachEndpoint(live.id, live.label, live.attachPort, live.attachToken)
+            }
+        }
+        return try {
+            waiter.get(timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: Exception) {
+            brokerWaiters.remove(tab.id, waiter)
+            null
+        }
+    }
+
+    fun findAttachableTab(query: String): TabAttachEndpoint? {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return null
+        val liveTabs = _tabs.value
+        val match = when {
+            trimmed.equals("active", ignoreCase = true) || trimmed.equals("current", ignoreCase = true) -> {
+                val curId = _activeTabId.value
+                liveTabs.firstOrNull { it.id == curId } ?: liveTabs.firstOrNull()
+            }
+            trimmed.toIntOrNull() != null -> {
+                val targetId = trimmed.toInt()
+                liveTabs.firstOrNull { it.id == targetId }
+            }
+            else -> {
+                liveTabs.firstOrNull { it.label.equals(trimmed, ignoreCase = true) }
+            }
+        } ?: return null
+        val port = match.attachPort ?: return null
+        val token = match.attachToken ?: return null
+        return TabAttachEndpoint(match.id, match.label, port, token)
+    }
+
+    fun markTabRemoteAttached(tabId: Int) {
+        tabRemoteAttachCounts.computeIfAbsent(tabId) { AtomicInteger(0) }.incrementAndGet()
+    }
+
+    fun markTabRemoteDetached(tabId: Int) {
+        tabRemoteAttachCounts[tabId]?.let { c ->
+            if (c.decrementAndGet() <= 0) {
+                tabRemoteAttachCounts.remove(tabId, c)
+            }
+        }
+    }
+
+    fun isTabRemoteAttached(tabId: Int): Boolean =
+        (tabRemoteAttachCounts[tabId]?.get() ?: 0) > 0
 
     fun openSshMirrorTab(port: Int, token: String, peer: String, onOpened: ((String?) -> Unit)? = null) {
         mainHandler.post {
@@ -475,6 +574,8 @@ object TerminalHub {
         val closedIdx = current.indexOfFirst { it.id == tabId }
         if (closedIdx < 0) return
         val target = current[closedIdx]
+        brokerWaiters.remove(tabId)?.complete(null)
+        tabRemoteAttachCounts.remove(tabId)
         target.session.finishIfRunning()
         val remaining = current.filterNot { it.id == tabId }
         _tabs.value = remaining
@@ -539,6 +640,9 @@ object TerminalHub {
                 _tabs.value = emptyList()
                 _activeTabId.value = 0
                 pendingSessionInputs.clear()
+                brokerWaiters.values.forEach { it.complete(null) }
+                brokerWaiters.clear()
+                tabRemoteAttachCounts.clear()
                 nextTabId = 1
                 nextLocalTabNum = 1
                 nextBroTabNum = 1

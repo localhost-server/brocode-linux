@@ -552,6 +552,9 @@ class BroCodeLinuxService : Service() {
                 when {
                     method == "GET" && path == "/health" -> handleHealth(out)
                     method == "GET" && path == "/shell" -> handleInteractivePtyShell(sock, rawTarget, input, out)
+                    method == "GET" && path == "/tabs" -> handleTabsList(out)
+                    method == "POST" && path == "/api/tabs/register" -> handleApiTabsRegister(bodyStr, out)
+                    method == "POST" && path == "/api/tabs/resize" -> handleApiTabsResize(bodyStr, out)
                     method == "POST" && path == "/exec" -> handleExec(bodyStr, out)
                     method == "POST" && path == "/terminal-input" -> handleTerminalInput(bodyStr, out)
                     method == "POST" && path == "/terminal-open-tab" -> handleTerminalOpenTab(bodyStr, out)
@@ -761,6 +764,7 @@ class BroCodeLinuxService : Service() {
         var cols = 120
         var rows = 36
         var mirrorTab = false
+        var attachTarget = ""
         for (pair in query.split("&")) {
             val kv = pair.split("=", limit = 2)
             if (kv.size == 2) {
@@ -768,16 +772,53 @@ class BroCodeLinuxService : Service() {
                     "cols" -> cols = (kv[1].toIntOrNull() ?: 120).coerceIn(20, 500)
                     "rows" -> rows = (kv[1].toIntOrNull() ?: 36).coerceIn(5, 200)
                     "tab", "mirror" -> mirrorTab = kv[1] == "1" || kv[1].equals("true", ignoreCase = true)
+                    "attach" -> attachTarget = try {
+                        java.net.URLDecoder.decode(kv[1], "UTF-8").trim()
+                    } catch (_: Exception) {
+                        kv[1].trim()
+                    }
                 }
             }
         }
 
-        val mgr = TerminalHub.getManager(this)
-        if (mirrorTab) {
-            BroSshManager.installMirrorHelpers(mgr)
+        if (attachTarget.isNotEmpty()) {
+            val endpoint = TerminalHub.findAttachableTab(attachTarget)
+            if (endpoint == null) {
+                val available = TerminalHub.tabs.value.joinToString(", ") {
+                    "${it.label} (id=${it.id}, attachable=${it.attachPort != null})"
+                }.ifEmpty { "none" }
+                sendJson(
+                    sockOut,
+                    404,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Tab '$attachTarget' not found or not attachable. Open tabs: $available")
+                )
+                return
+            }
+            handleAttachToTabBroker(sock, sockIn, sockOut, endpoint, rows, cols)
+            return
         }
+
+        if (mirrorTab) {
+            val endpoint = TerminalHub.openBroTabAndAwaitBroker(cols = cols, rows = rows, timeoutMs = 10_000L)
+            if (endpoint == null) {
+                sendJson(
+                    sockOut,
+                    503,
+                    JSONObject()
+                        .put("ok", false)
+                        .put("error", "Failed to start persistent BTab broker (ensure python3 is installed in Ubuntu)")
+                )
+                return
+            }
+            handleAttachToTabBroker(sock, sockIn, sockOut, endpoint, rows, cols)
+            return
+        }
+
+        val mgr = TerminalHub.getManager(this)
         val pidOut = IntArray(1)
-        val envList = mutableListOf(
+        val env = arrayOf(
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
             "HOME=${UbuntuContainerManager.DEFAULT_HOME}",
@@ -785,34 +826,15 @@ class BroCodeLinuxService : Service() {
             "DEBIAN_FRONTEND=dialog",
             "PATH=${mgr.supportDir.absolutePath}:/system/bin"
         )
-        if (mirrorTab) {
-            envList.add("BROCODE_FORCE_MIRROR=1")
-            envList.add("BROCODE_MIRROR_PEER=ADB")
-        }
-        val env = envList.toTypedArray()
-        val args = if (mirrorTab) {
-            arrayOf(
-                "sh",
-                mgr.launchScript.absolutePath,
-                "/bin/su",
-                "-w",
-                "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND,BROCODE_FORCE_MIRROR,BROCODE_MIRROR_PEER",
-                "-s",
-                "/usr/local/bin/bro-ssh-mirror",
-                "-",
-                UbuntuContainerManager.DEFAULT_USER
-            )
-        } else {
-            arrayOf(
-                "sh",
-                mgr.launchScript.absolutePath,
-                "/bin/su",
-                "-w",
-                "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND",
-                "-",
-                UbuntuContainerManager.DEFAULT_USER
-            )
-        }
+        val args = arrayOf(
+            "sh",
+            mgr.launchScript.absolutePath,
+            "/bin/su",
+            "-w",
+            "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND",
+            "-",
+            UbuntuContainerManager.DEFAULT_USER
+        )
         val ptmFd = PtyBridge.createPtyProcess(
             mgr.busyboxBin,
             mgr.filesDir.absolutePath,
@@ -882,6 +904,180 @@ class BroCodeLinuxService : Service() {
             try { android.os.Process.sendSignal(childPid, 9) } catch (_: Exception) {}
             closePfdOnce()
         }
+    }
+
+    private fun readAsciiLine(input: InputStream, maxLen: Int = 64): String? {
+        val sb = StringBuilder()
+        while (sb.length < maxLen) {
+            val b = input.read()
+            if (b == -1) return null
+            if (b == '\n'.code) break
+            if (b != '\r'.code) sb.append(b.toChar())
+        }
+        return sb.toString()
+    }
+
+    private fun handleAttachToTabBroker(
+        sock: Socket,
+        sockIn: InputStream,
+        sockOut: OutputStream,
+        endpoint: TabAttachEndpoint,
+        rows: Int,
+        cols: Int,
+    ) {
+        val brokerSock = Socket()
+        try {
+            brokerSock.connect(InetSocketAddress("127.0.0.1", endpoint.port), 3000)
+            brokerSock.tcpNoDelay = true
+            brokerSock.soTimeout = 5000
+            val bIn = brokerSock.getInputStream()
+            val bOut = brokerSock.getOutputStream()
+            bOut.write("AUTH ${endpoint.token} $rows $cols\n".toByteArray(Charsets.US_ASCII))
+            bOut.flush()
+            val ack = readAsciiLine(bIn)
+            if (ack != "OK") {
+                try { brokerSock.close() } catch (_: Exception) {}
+                sendJson(
+                    sockOut,
+                    503,
+                    JSONObject().put("ok", false).put("error", "Tab broker handshake failed for ${endpoint.label}")
+                )
+                return
+            }
+            brokerSock.soTimeout = 0
+            sock.soTimeout = 0
+            sock.tcpNoDelay = true
+
+            mainHandler.post {
+                TerminalHub.selectTab(endpoint.tabId)
+            }
+
+            val headers = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: application/octet-stream\r\n" +
+                "X-BroCode-Tab-Id: ${endpoint.tabId}\r\n" +
+                "X-BroCode-Tab-Label: ${endpoint.label}\r\n" +
+                "Connection: close\r\n\r\n"
+            sockOut.write(headers.toByteArray(Charsets.US_ASCII))
+            sockOut.flush()
+
+            TerminalHub.markTabRemoteAttached(endpoint.tabId)
+            try {
+                val toBroker = Thread {
+                    try {
+                        val buf = ByteArray(4096)
+                        var n: Int
+                        while (sockIn.read(buf).also { n = it } != -1) {
+                            bOut.write(buf, 0, n)
+                            bOut.flush()
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        // Detach cleanly without killing the Android tab or its running shell
+                        try { brokerSock.close() } catch (_: Exception) {}
+                    }
+                }
+                val fromBroker = Thread {
+                    try {
+                        val buf = ByteArray(4096)
+                        var n: Int
+                        while (bIn.read(buf).also { n = it } != -1) {
+                            sockOut.write(buf, 0, n)
+                            sockOut.flush()
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        try { sock.close() } catch (_: Exception) {}
+                    }
+                }
+                toBroker.start()
+                fromBroker.start()
+                fromBroker.join()
+                try { brokerSock.close() } catch (_: Exception) {}
+                toBroker.join(1000)
+            } finally {
+                TerminalHub.markTabRemoteDetached(endpoint.tabId)
+            }
+        } catch (e: Exception) {
+            try {
+                sendJson(
+                    sockOut,
+                    503,
+                    JSONObject().put("ok", false).put("error", "Could not attach to ${endpoint.label}: ${e.message}")
+                )
+            } catch (_: Exception) {}
+        } finally {
+            try { brokerSock.close() } catch (_: Exception) {}
+        }
+    }
+
+    private fun handleTabsList(out: OutputStream) {
+        val activeId = TerminalHub.activeTabId.value
+        val arr = JSONArray()
+        for (tab in TerminalHub.tabs.value) {
+            arr.put(
+                JSONObject()
+                    .put("id", tab.id)
+                    .put("label", tab.label)
+                    .put("active", tab.id == activeId)
+                    .put("attachable", tab.attachPort != null && tab.attachToken != null)
+                    .put("attached", TerminalHub.isTabRemoteAttached(tab.id))
+                    .put("isSshMirror", tab.isSshMirror)
+            )
+        }
+        sendJson(
+            out,
+            200,
+            JSONObject()
+                .put("ok", true)
+                .put("activeTabId", activeId)
+                .put("count", arr.length())
+                .put("tabs", arr)
+        )
+    }
+
+    private fun handleApiTabsRegister(bodyStr: String, out: OutputStream) {
+        val req = try {
+            if (bodyStr.isBlank()) JSONObject() else JSONObject(bodyStr)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val tabId = req.optInt("tabId", 0)
+        val port = req.optInt("port", 0)
+        val token = req.optString("token", "")
+        if (tabId <= 0 || port !in 1024..65535 || token.length < 16) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Invalid tab registration"))
+            return
+        }
+        val ok = TerminalHub.registerTabBroker(tabId, port, token)
+        sendJson(out, if (ok) 200 else 404, JSONObject().put("ok", ok))
+    }
+
+    private fun handleApiTabsResize(bodyStr: String, out: OutputStream) {
+        val req = try {
+            if (bodyStr.isBlank()) JSONObject() else JSONObject(bodyStr)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        val target = req.optString("tab", "").ifBlank { req.optInt("tabId", 0).takeIf { it > 0 }?.toString() ?: "" }
+        val rows = req.optInt("rows", 0).coerceIn(5, 200)
+        val cols = req.optInt("cols", 0).coerceIn(20, 500)
+        val endpoint = TerminalHub.findAttachableTab(target)
+        if (endpoint == null) {
+            sendJson(out, 404, JSONObject().put("ok", false).put("error", "Tab not found or not attachable"))
+            return
+        }
+        val resized = try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress("127.0.0.1", endpoint.port), 1500)
+                s.soTimeout = 1500
+                s.getOutputStream().write("RESIZE ${endpoint.token} $rows $cols\n".toByteArray(Charsets.US_ASCII))
+                s.getOutputStream().flush()
+                readAsciiLine(s.getInputStream()) == "OK"
+            }
+        } catch (_: Exception) {
+            false
+        }
+        sendJson(out, 200, JSONObject().put("ok", resized).put("label", endpoint.label))
     }
 
     private fun handleTerminalOpenTab(bodyStr: String, out: OutputStream) {

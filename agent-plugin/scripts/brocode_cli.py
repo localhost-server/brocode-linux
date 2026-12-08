@@ -133,12 +133,42 @@ def cmd_hardware(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tabs(args: argparse.Namespace) -> int:
+    data = core.list_tabs(device=args.device)
+    if getattr(args, "json", False):
+        print(json.dumps(data, indent=2))
+        return 0
+    tabs = data.get("tabs", [])
+    print(f"Open tabs on {data['device']} ({data['deviceModel']}):")
+    if not tabs:
+        print("  (none)")
+        return 0
+    for t in tabs:
+        flags = []
+        if t.get("active"):
+            flags.append("active")
+        if t.get("attached"):
+            flags.append("attached")
+        if t.get("attachable"):
+            flags.append("attachable")
+        elif t.get("isSshMirror"):
+            flags.append("ssh-mirror")
+        else:
+            flags.append("local-only")
+        print(f"  [{t['id']}] {t['label']:<10} ({', '.join(flags)})")
+    print(f"\nReconnect to any attachable tab: brocode shell -d {data['device']} --attach <label|id>")
+    return 0
+
+
 def cmd_shell(args: argparse.Namespace) -> int:
     import shutil
 
+    if getattr(args, "list_tabs", False):
+        return cmd_tabs(args)
+
     dev = core.resolve_device(args.device)
     tab_cmd = _clean_remainder_cmd(args.command)
-    if tab_cmd and args.tab:
+    if tab_cmd and args.tab and not args.attach:
         core.open_in_android_tab(tab_cmd, device=dev["serial"])
         print(f"Opened live terminal tab on {dev['alias']} ({dev['deviceModel']}).")
         return 0
@@ -150,6 +180,7 @@ def cmd_shell(args: argparse.Namespace) -> int:
         )
 
     import select
+    import signal
     import termios
     import tty
 
@@ -160,7 +191,17 @@ def cmd_shell(args: argparse.Namespace) -> int:
         cols=tsize.columns,
         rows=tsize.lines,
         mirror_tab=bool(args.tab),
+        attach_tab=args.attach,
     )
+
+    winch_dirty = [False]
+
+    def _on_winch(_signum: int, _frame: object) -> None:
+        winch_dirty[0] = True
+
+    old_winch = signal.getsignal(signal.SIGWINCH) if hasattr(signal, "SIGWINCH") else None
+    if hasattr(signal, "SIGWINCH"):
+        signal.signal(signal.SIGWINCH, _on_winch)
 
     stdin_fd = sys.stdin.fileno()
     is_tty = sys.stdin.isatty()
@@ -170,6 +211,10 @@ def cmd_shell(args: argparse.Namespace) -> int:
         if is_tty:
             tty.setraw(stdin_fd)
         while sess.is_alive:
+            if winch_dirty[0]:
+                winch_dirty[0] = False
+                ns = shutil.get_terminal_size((120, 36))
+                sess.resize(ns.lines, ns.columns)
             delta = sess.read(mode="delta", wait_ms=0, raw_ansi=True)
             if delta["output"]:
                 os.write(sys.stdout.fileno(), delta["output"].encode("utf-8", errors="replace"))
@@ -194,7 +239,21 @@ def cmd_shell(args: argparse.Namespace) -> int:
     finally:
         if old_tty is not None:
             termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_tty)
+        if hasattr(signal, "SIGWINCH") and old_winch is not None:
+            signal.signal(signal.SIGWINCH, old_winch)
+        tab_label = sess.tab_label
         sess.close()
+        if is_tty and tab_label:
+            try:
+                live = core.list_tabs(device=dev["serial"]).get("tabs", [])
+                if any(t.get("label") == tab_label for t in live):
+                    print(
+                        f"\n[BroCode] Detached from {tab_label} (still running on {dev['alias']}). "
+                        f"Reconnect: brocode shell -d {dev['alias']} --attach {tab_label}",
+                        file=sys.stderr,
+                    )
+            except Exception:
+                pass
     return 0
 
 
@@ -250,9 +309,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw.add_argument("-d", "--device", default=None)
     p_hw.set_defaults(func=cmd_hardware)
 
-    p_sh = sub.add_parser("shell", help="Open interactive Ubuntu PTY shell or visible Android terminal tab")
+    p_tabs = sub.add_parser("tabs", help="List open Android BroCU tabs that can be attached/reconnected")
+    p_tabs.add_argument("-d", "--device", default=None)
+    p_tabs.add_argument("--json", action="store_true", help="Print JSON output")
+    p_tabs.set_defaults(func=cmd_tabs)
+
+    p_sh = sub.add_parser("shell", help="Open interactive Ubuntu PTY shell or attach/reconnect to an Android tab")
     p_sh.add_argument("-d", "--device", default=None)
-    p_sh.add_argument("--tab", action="store_true", help="Open directly in a visible Android BroCU tab")
+    p_sh.add_argument("--tab", action="store_true", help="Open a persistent Android BroCU BTab (survives PC disconnect)")
+    p_sh.add_argument("-a", "--attach", default=None, help="Reconnect to an existing Android tab by label (e.g. BTab1, Tab1), ID, or 'active'")
+    p_sh.add_argument("--list", dest="list_tabs", action="store_true", help="List open Android tabs")
     p_sh.add_argument("command", nargs=argparse.REMAINDER)
     p_sh.set_defaults(func=cmd_shell)
 

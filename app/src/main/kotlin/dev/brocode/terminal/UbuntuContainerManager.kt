@@ -598,6 +598,7 @@ class UbuntuContainerManager(private val context: Context) {
                 BROCODE_ANDROID_REL="${Build.VERSION.RELEASE}" \
                 BROCODE_FORCE_MIRROR="${'$'}{BROCODE_FORCE_MIRROR:-}" \
                 BROCODE_MIRROR_PEER="${'$'}{BROCODE_MIRROR_PEER:-}" \
+                BROCODE_TAB_ID="${'$'}{BROCODE_TAB_ID:-}" \
                 TMPDIR=/tmp \
                 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
                 "${'$'}@"
@@ -805,8 +806,11 @@ class UbuntuContainerManager(private val context: Context) {
         dest.setReadable(true, false)
     }
 
-    fun createInteractiveSession(client: TerminalSessionClient): TerminalSession {
-        val env = arrayOf(
+    fun createInteractiveSession(tabId: Int, client: TerminalSessionClient): TerminalSession {
+        val useBroker = tabId > 0 &&
+            File(rootfsDir, "usr/bin/python3").exists() &&
+            File(rootfsDir, "usr/local/bin/bro-tab-broker").exists()
+        val envList = mutableListOf(
             "TERM=xterm-256color",
             "COLORTERM=truecolor",
             "HOME=$DEFAULT_HOME",
@@ -814,15 +818,33 @@ class UbuntuContainerManager(private val context: Context) {
             "DEBIAN_FRONTEND=dialog",
             "PATH=${supportDir.absolutePath}:/system/bin"
         )
-        val args = arrayOf(
-            "sh",
-            launchScript.absolutePath,
-            "/bin/su",
-            "-w",
-            "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND",
-            "-",
-            DEFAULT_USER
-        )
+        if (useBroker) {
+            envList.add("BROCODE_TAB_ID=$tabId")
+        }
+        val env = envList.toTypedArray()
+        val args = if (useBroker) {
+            arrayOf(
+                "sh",
+                launchScript.absolutePath,
+                "/bin/su",
+                "-w",
+                "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND,BROCODE_TAB_ID",
+                "-s",
+                "/usr/local/bin/bro-tab-broker",
+                "-",
+                DEFAULT_USER
+            )
+        } else {
+            arrayOf(
+                "sh",
+                launchScript.absolutePath,
+                "/bin/su",
+                "-w",
+                "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND",
+                "-",
+                DEFAULT_USER
+            )
+        }
         return TerminalSession(
             busyboxBin,
             filesDir.absolutePath,

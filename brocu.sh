@@ -684,25 +684,47 @@ case "$cmd" in
     done
     ;;
 
+  tabs)
+    wait_ready
+    curl -fsS -H "X-BroCode-Client: cli" "${BRIDGE_URL}/tabs" | python3 -m json.tool
+    ;;
+
   shell|terminal|login)
     TAB_MIRROR=0
-    if [ "${1:-}" = "--tab" ] || [ "${1:-}" = "--mirror" ]; then
-      TAB_MIRROR=1
-      shift
-    fi
+    ATTACH_TAB=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --tab|--mirror)
+          TAB_MIRROR=1
+          shift
+          ;;
+        -a|--attach)
+          ATTACH_TAB="${2:-}"
+          shift 2
+          ;;
+        *)
+          break
+          ;;
+      esac
+    done
     wait_ready
     exec python3 -c '
 import os, select, shutil, socket, sys, termios, tty
+from urllib.parse import quote
 
 port = int(sys.argv[1])
 tab_mirror = sys.argv[2] == "1"
+attach_tab = sys.argv[3]
 size = shutil.get_terminal_size((120, 36))
 cols, rows = size.columns, size.lines
 
 sock = socket.create_connection(("127.0.0.1", port), timeout=10)
 sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-qs = f"cols={cols}&rows={rows}" + ("&tab=1" if tab_mirror else "")
-req = f"GET /shell?{qs} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+if attach_tab:
+    qs = f"cols={cols}&rows={rows}&attach={quote(attach_tab)}"
+else:
+    qs = f"cols={cols}&rows={rows}" + ("&tab=1" if tab_mirror else "")
+req = f"GET /shell?{qs} HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BroCode-Client: cli\r\nConnection: close\r\n\r\n"
 sock.sendall(req.encode("ascii"))
 
 buf = b""
@@ -755,7 +777,7 @@ finally:
     if old_tty is not None:
         termios.tcsetattr(stdin_fd, termios.TCSADRAIN, old_tty)
     sock.close()
-' "$BRIDGE_PORT" "$TAB_MIRROR"
+' "$BRIDGE_PORT" "$TAB_MIRROR" "$ATTACH_TAB"
     ;;
 
   open|start)

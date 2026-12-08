@@ -938,6 +938,17 @@ def open_in_android_tab(cmd: str, device: str | None = None) -> dict[str, Any]:
     return {"ok": True, "device": dev["alias"], "deviceModel": dev["deviceModel"], "command": cmd}
 
 
+def list_tabs(device: str | None = None) -> dict[str, Any]:
+    dev = resolve_device(device)
+    st, raw = call_bridge(dev, "GET", "/tabs", timeout=10.0)
+    if st != 200:
+        raise RuntimeError(f"/tabs failed (HTTP {st}): {raw.decode('utf-8', errors='replace')}")
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    data["device"] = dev["alias"]
+    data["deviceModel"] = dev["deviceModel"]
+    return data
+
+
 # ---------------------------------------------------------------------------
 # Persistent Interactive PTY Sessions (via BroCode Linux GET /shell)
 # ---------------------------------------------------------------------------
@@ -970,12 +981,16 @@ class PersistentPtySession:
         cols: int = 120,
         rows: int = 36,
         mirror_tab: bool = False,
+        attach_tab: str | None = None,
     ) -> None:
         self.session_id = session_id
         self.dev = dev
         self.cols = max(20, min(500, int(cols)))
         self.rows = max(5, min(200, int(rows)))
         self.mirror_tab = bool(mirror_tab)
+        self.attach_tab = (attach_tab or "").strip() or None
+        self.tab_id: int | None = None
+        self.tab_label: str | None = None
         self.created_at = time.time()
 
         self._lock = threading.Lock()
@@ -1006,9 +1021,14 @@ class PersistentPtySession:
         sock = socket.create_connection((host, port), timeout=65.0)
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            tab_flag = 1 if self.mirror_tab else 0
+            if self.attach_tab:
+                from urllib.parse import quote
+                qs = f"cols={self.cols}&rows={self.rows}&attach={quote(self.attach_tab)}"
+            else:
+                tab_flag = 1 if self.mirror_tab else 0
+                qs = f"cols={self.cols}&rows={self.rows}&tab={tab_flag}"
             req = (
-                f"GET /shell?cols={self.cols}&rows={self.rows}&tab={tab_flag} HTTP/1.1\r\n"
+                f"GET /shell?{qs} HTTP/1.1\r\n"
                 f"Host: {host}\r\n"
                 f"X-BroCode-Client: bridge\r\n"
                 f"Connection: close\r\n"
@@ -1028,10 +1048,22 @@ class PersistentPtySession:
 
             sep = hdr_buf.index(b"\r\n\r\n")
             header_text = hdr_buf[:sep].decode("utf-8", errors="replace")
-            first_line = header_text.splitlines()[0] if header_text else ""
+            header_lines = header_text.splitlines()
+            first_line = header_lines[0] if header_lines else ""
             if "200" not in first_line:
                 body = hdr_buf[sep + 4 :].decode("utf-8", errors="replace")
                 raise RuntimeError(f"BroCode /shell rejected connection ({first_line}): {body}")
+            for hl in header_lines[1:]:
+                if ":" in hl:
+                    k, v = hl.split(":", 1)
+                    kl = k.strip().lower()
+                    if kl == "x-brocode-tab-id":
+                        try:
+                            self.tab_id = int(v.strip())
+                        except ValueError:
+                            pass
+                    elif kl == "x-brocode-tab-label":
+                        self.tab_label = v.strip() or None
 
             initial_payload = bytes(hdr_buf[sep + 4 :])
             sock.settimeout(None)
@@ -1183,6 +1215,24 @@ class PersistentPtySession:
             "bytesRead": len(raw),
         }
 
+    def resize(self, rows: int, cols: int) -> None:
+        self.rows = max(5, min(200, int(rows)))
+        self.cols = max(20, min(500, int(cols)))
+        if self.tab_id is None:
+            return
+        try:
+            payload = json.dumps({"tabId": self.tab_id, "rows": self.rows, "cols": self.cols}).encode("utf-8")
+            call_bridge(
+                self.dev,
+                "POST",
+                "/api/tabs/resize",
+                body=payload,
+                content_type="application/json; charset=utf-8",
+                timeout=3.0,
+            )
+        except Exception:
+            pass
+
     def info(self) -> dict[str, Any]:
         with self._cond:
             idle_sec = round(time.monotonic() - self._last_rx_monotonic, 1)
@@ -1193,6 +1243,9 @@ class PersistentPtySession:
             "device": self.dev["alias"],
             "deviceModel": self.dev["deviceModel"],
             "mirrorTab": self.mirror_tab,
+            "attachTab": self.attach_tab,
+            "tabId": self.tab_id,
+            "tabLabel": self.tab_label,
             "alive": self.is_alive,
             "bufferedBytes": buffered,
             "unreadBytes": unread,
@@ -1212,11 +1265,12 @@ class PersistentPtySession:
         sock = self._sock
         self._sock = None
         if sock is not None:
-            try:
-                sock.settimeout(1.0)
-                sock.sendall(b"\x03\x04")
-            except Exception:
-                pass
+            if not self.mirror_tab and not self.attach_tab:
+                try:
+                    sock.settimeout(1.0)
+                    sock.sendall(b"\x03\x04")
+                except Exception:
+                    pass
             try:
                 sock.shutdown(socket.SHUT_RDWR)
             except Exception:
@@ -1242,6 +1296,7 @@ class SessionManager:
         device: str | None = None,
         name: str | None = None,
         mirror_tab: bool = False,
+        attach_tab: str | None = None,
         cols: int = 120,
         rows: int = 36,
         initial_cwd: str | None = None,
@@ -1259,6 +1314,7 @@ class SessionManager:
             cols=cols,
             rows=rows,
             mirror_tab=mirror_tab,
+            attach_tab=attach_tab,
         )
         old_sess = None
         with self._lock:
@@ -1292,6 +1348,9 @@ class SessionManager:
             "device": dev["alias"],
             "deviceModel": dev["deviceModel"],
             "mirrorTab": mirror_tab,
+            "attachTab": attach_tab,
+            "tabId": sess.tab_id,
+            "tabLabel": sess.tab_label,
             "alive": sess.is_alive,
             "output": initial_out,
         }

@@ -205,6 +205,20 @@ TOOLS: list[dict[str, Any]] = [
         },
     },
     {
+        "name": "brocode_list_tabs",
+        "description": "List open live terminal tabs on the Android BroCU device (Tab1, BTab1, etc.) so you can attach or reconnect to an exact tab.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "device": {
+                    "type": "string",
+                    "description": "Optional device alias or serial.",
+                }
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "brocode_open_tab",
         "description": "Launch a command visibly inside a live Android terminal tab on the BroCode Linux device screen.",
         "inputSchema": {
@@ -248,8 +262,12 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "mirror_tab": {
                     "type": "boolean",
-                    "description": "If true, mirrors the live interactive session visibly in a tab on the Android screen (default false).",
+                    "description": "If true, opens a persistent Android BroCU BTab that stays alive if the PC disconnects (default false).",
                     "default": False,
+                },
+                "attach_tab": {
+                    "type": "string",
+                    "description": "Optional existing Android tab label (e.g. 'BTab1', 'Tab1'), numeric tab ID, or 'active' to reconnect directly to that live tab.",
                 },
                 "cols": {
                     "type": "integer",
@@ -444,6 +462,9 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> Any:
     if name == "brocode_hardware":
         return core.get_hardware_summary(device=args.get("device"))
 
+    if name == "brocode_list_tabs":
+        return core.list_tabs(device=args.get("device"))
+
     if name == "brocode_open_tab":
         return core.open_in_android_tab(
             cmd=_req_str(args, "command"),
@@ -455,6 +476,7 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> Any:
             device=args.get("device"),
             name=args.get("name"),
             mirror_tab=_opt_bool(args, "mirror_tab", False),
+            attach_tab=args.get("attach_tab"),
             cols=_opt_int(args, "cols", 120),
             rows=_opt_int(args, "rows", 36),
             initial_cwd=args.get("initial_cwd"),

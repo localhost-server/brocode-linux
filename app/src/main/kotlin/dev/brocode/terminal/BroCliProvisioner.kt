@@ -1594,6 +1594,364 @@ object BroCliProvisioner {
             forceSymlink("bro-audio", File(bin, audioCmd))
         }
 
+        // Persistent tab PTY broker: Android tab owns the shell so PC clients can disconnect & re-attach anytime
+        writeExecutableScript(
+            File(bin, "bro-tab-broker"),
+            """
+            #!/usr/bin/env python3
+            import fcntl
+            import json
+            import os
+            import pty
+            import re
+            import secrets
+            import select
+            import signal
+            import socket
+            import struct
+            import sys
+            import termios
+            import threading
+            import time
+            import tty
+            import urllib.request
+
+            BRIDGE = "http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}"
+
+            def exec_plain_shell():
+                os.execv("/bin/bash", ["/bin/bash", "-l"])
+
+            if not sys.stdin.isatty():
+                exec_plain_shell()
+
+            tab_id_raw = os.environ.get("BROCODE_TAB_ID", "").strip()
+            try:
+                tab_id = int(tab_id_raw)
+            except ValueError:
+                tab_id = 0
+
+            if tab_id <= 0:
+                exec_plain_shell()
+
+            # Strip automatic terminal query replies from remote PC side so Android's TerminalView
+            # answers DSR/DA/Kitty/OSC queries cleanly once without leaking garbage into the shell.
+            _TERM_REPLY_RE = re.compile(
+                rb"\x1b\[\d+;\d+R"
+                rb"|\x1b\[[?>=][\d;]*c"
+                rb"|\x1b\[\?[\d;]*u"
+                rb"|\x1b\[\?[\d;]*\${'$'}y"
+                rb"|\x1b\](?:10|11|12);[^\x07\x1b]*(?:\x07|\x1b\\)"
+            )
+
+            token = secrets.token_hex(16)
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            srv.bind(("127.0.0.1", 0))
+            port = srv.getsockname()[1]
+            srv.listen(4)
+            srv.setblocking(False)
+
+            def register_tab():
+                payload = json.dumps({"tabId": tab_id, "port": port, "token": token}).encode("utf-8")
+                for _ in range(25):
+                    try:
+                        req = urllib.request.Request(
+                            f"{BRIDGE}/api/tabs/register",
+                            data=payload,
+                            method="POST",
+                            headers={"Content-Type": "application/json", "X-BroCode-Client": "cli"},
+                        )
+                        with urllib.request.urlopen(req, timeout=2.0) as r:
+                            if r.status == 200:
+                                return
+                    except Exception:
+                        pass
+                    time.sleep(0.25)
+
+            threading.Thread(target=register_tab, daemon=True).start()
+
+            pid, master_fd = pty.fork()
+            if pid == 0:
+                srv.close()
+                os.execv("/bin/bash", ["/bin/bash", "-l"])
+
+            remote_winsz = None
+            remote_sock = None
+            pending_sock = None
+            auth_buf = b""
+            remote_out_buf = bytearray()
+            backlog = bytearray()
+            MAX_BACKLOG = 32768
+            MAX_OUT_BUF = 262144
+            stop_requested = False
+
+            def get_phone_winsz():
+                try:
+                    ws = fcntl.ioctl(0, termios.TIOCGWINSZ, b"\x00" * 8)
+                    r, c, _, _ = struct.unpack("HHHH", ws)
+                    if r > 0 and c > 0:
+                        return (r, c)
+                except Exception:
+                    pass
+                return (24, 80)
+
+            def sync_winsz(_signum=None, _frame=None, force_redraw=False):
+                try:
+                    pr, pc = get_phone_winsz()
+                    if remote_sock is not None and remote_winsz is not None:
+                        rr, rc = remote_winsz
+                        eff_r = max(10, min(pr, rr))
+                        eff_c = max(40, min(pc, rc))
+                    else:
+                        eff_r, eff_c = pr, pc
+                    if force_redraw and eff_c > 40:
+                        fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", eff_r, eff_c - 1, 0, 0))
+                    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", eff_r, eff_c, 0, 0))
+                except Exception:
+                    pass
+
+            def on_term_signal(_signum=None, _frame=None):
+                global stop_requested
+                stop_requested = True
+
+            sync_winsz()
+            signal.signal(signal.SIGWINCH, sync_winsz)
+            signal.signal(signal.SIGTERM, on_term_signal)
+            signal.signal(signal.SIGHUP, on_term_signal)
+
+            old_tty = None
+            try:
+                old_tty = termios.tcgetattr(0)
+                tty.setraw(0)
+            except Exception:
+                old_tty = None
+
+            def write_all(fd, data):
+                view = memoryview(data)
+                while view:
+                    try:
+                        n = os.write(fd, view)
+                        if n <= 0:
+                            break
+                        view = view[n:]
+                    except InterruptedError:
+                        continue
+
+            def append_backlog(chunk):
+                if not chunk:
+                    return
+                backlog.extend(chunk)
+                if len(backlog) > MAX_BACKLOG:
+                    overflow = len(backlog) - MAX_BACKLOG
+                    nl = backlog.find(b"\n", overflow)
+                    if nl != -1 and nl < len(backlog) - 1:
+                        del backlog[: nl + 1]
+                    else:
+                        del backlog[:overflow]
+
+            def drop_pending():
+                global pending_sock, auth_buf
+                if pending_sock is not None:
+                    try:
+                        pending_sock.close()
+                    except Exception:
+                        pass
+                pending_sock = None
+                auth_buf = b""
+
+            def drop_remote():
+                global remote_sock, remote_winsz
+                if remote_sock is not None:
+                    try:
+                        remote_sock.close()
+                    except Exception:
+                        pass
+                remote_sock = None
+                remote_winsz = None
+                remote_out_buf.clear()
+                # Restore full phone dimensions when PC disconnects
+                sync_winsz()
+
+            def enqueue_remote(chunk):
+                if remote_sock is None or not chunk:
+                    return
+                if len(remote_out_buf) + len(chunk) > MAX_OUT_BUF:
+                    overflow = (len(remote_out_buf) + len(chunk)) - MAX_OUT_BUF
+                    del remote_out_buf[:overflow]
+                remote_out_buf.extend(chunk)
+
+            try:
+                while not stop_requested:
+                    watch = [0, master_fd, srv]
+                    wwatch = []
+                    if remote_sock is not None:
+                        watch.append(remote_sock)
+                        if remote_out_buf:
+                            wwatch.append(remote_sock)
+                    if pending_sock is not None:
+                        watch.append(pending_sock)
+                    try:
+                        rlist, wlist, _ = select.select(watch, wwatch, [], 0.5)
+                    except InterruptedError:
+                        continue
+
+                    if remote_sock is not None and remote_sock in wlist and remote_out_buf:
+                        try:
+                            sent = remote_sock.send(remote_out_buf[:16384])
+                            if sent > 0:
+                                del remote_out_buf[:sent]
+                        except BlockingIOError:
+                            pass
+                        except OSError:
+                            drop_remote()
+
+                    if srv in rlist:
+                        try:
+                            conn, _ = srv.accept()
+                            conn.setblocking(False)
+                            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                            drop_pending()
+                            pending_sock = conn
+                            auth_buf = b""
+                        except OSError:
+                            pass
+
+                    if master_fd in rlist:
+                        try:
+                            data = os.read(master_fd, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        try:
+                            write_all(1, data)
+                        except OSError:
+                            break
+                        append_backlog(data)
+                        if remote_sock is not None:
+                            enqueue_remote(data)
+                            try:
+                                sent = remote_sock.send(remote_out_buf[:16384])
+                                if sent > 0:
+                                    del remote_out_buf[:sent]
+                            except BlockingIOError:
+                                pass
+                            except OSError:
+                                drop_remote()
+
+                    if 0 in rlist:
+                        try:
+                            data = os.read(0, 4096)
+                        except OSError:
+                            break
+                        if not data:
+                            break
+                        try:
+                            write_all(master_fd, data)
+                        except OSError:
+                            break
+
+                    if pending_sock is not None and pending_sock in rlist:
+                        try:
+                            data = pending_sock.recv(4096)
+                        except BlockingIOError:
+                            data = None
+                        except OSError:
+                            drop_pending()
+                            data = None
+                        if data is not None:
+                            if len(data) == 0:
+                                drop_pending()
+                            else:
+                                auth_buf += data
+                                if b"\n" in auth_buf:
+                                    line, rest = auth_buf.split(b"\n", 1)
+                                    parts = line.decode("utf-8", "replace").strip().split()
+                                    if len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
+                                        drop_remote()
+                                        remote_sock = pending_sock
+                                        pending_sock = None
+                                        auth_buf = b""
+                                        if len(parts) >= 4 and parts[2].isdigit() and parts[3].isdigit():
+                                            remote_winsz = (int(parts[2]), int(parts[3]))
+                                        enqueue_remote(b"OK\n")
+                                        if backlog:
+                                            enqueue_remote(bytes(backlog))
+                                        sync_winsz(force_redraw=bool(backlog))
+                                        if rest:
+                                            filtered = _TERM_REPLY_RE.sub(b"", rest)
+                                            if filtered:
+                                                try:
+                                                    write_all(master_fd, filtered)
+                                                except OSError:
+                                                    break
+                                        continue
+                                    elif (
+                                        len(parts) == 4
+                                        and parts[0] == "RESIZE"
+                                        and parts[1] == token
+                                        and parts[2].isdigit()
+                                        and parts[3].isdigit()
+                                    ):
+                                        remote_winsz = (int(parts[2]), int(parts[3]))
+                                        sync_winsz()
+                                        try:
+                                            pending_sock.sendall(b"OK\n")
+                                        except OSError:
+                                            pass
+                                        drop_pending()
+                                    else:
+                                        drop_pending()
+                                elif len(auth_buf) > 256:
+                                    drop_pending()
+
+                    if remote_sock is not None and remote_sock in rlist:
+                        try:
+                            data = remote_sock.recv(4096)
+                        except BlockingIOError:
+                            data = None
+                        except OSError:
+                            drop_remote()
+                            data = None
+                        if data is None:
+                            continue
+                        if len(data) == 0:
+                            # PC disconnected — keep Android tab and shell alive!
+                            drop_remote()
+                            continue
+                        filtered = _TERM_REPLY_RE.sub(b"", data)
+                        if filtered:
+                            try:
+                                write_all(master_fd, filtered)
+                            except OSError:
+                                break
+            finally:
+                if old_tty is not None:
+                    try:
+                        termios.tcsetattr(0, termios.TCSADRAIN, old_tty)
+                    except Exception:
+                        pass
+                drop_pending()
+                drop_remote()
+                try:
+                    srv.close()
+                except Exception:
+                    pass
+                try:
+                    os.close(master_fd)
+                except Exception:
+                    pass
+                try:
+                    os.kill(pid, signal.SIGHUP)
+                except Exception:
+                    pass
+                try:
+                    os.waitpid(pid, 0)
+                except Exception:
+                    pass
+            """.trimIndent() + "\n"
+        )
+
         val fingerprint = computeFingerprint(scripts, symlinks)
         val marker = File(supportDir, FINGERPRINT_FILE)
         if (isUpToDate(bin, marker, fingerprint, scripts.keys, symlinks.keys)) {
