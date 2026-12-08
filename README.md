@@ -92,6 +92,13 @@ Customize Border, UI Text, Terminal Text, Prompt (`bro@localhost`), and Backgrou
   <img src="screenshots/brocode-ui-sensors.gif" width="840" alt="BroCode Linux AMOLED Custom UI, Unlimited 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan 1.3 GPU Demo" />
 </p>
 
+### 4. PC AI Agent MCP Plugin (`agy` & Claude Code) + 8-Core `bro-boost` Build Offload
+Let Antigravity (`agy`) or Claude Code on your PC discover connected Android phones/tablets via **13 native MCP tools**, sync your workspace, cross-compile `linux/amd64` binaries across all CPU cores with `bro-boost`, and stream artifacts straight back to your PC:
+
+<p align="center">
+  <img src="screenshots/brocode-mcp-offload.gif" width="840" alt="BroCode Linux PC AI Agent MCP Plugin and 8-Core bro-boost Cross-Compile Offload Demo" />
+</p>
+
 ---
 
 ## Architecture
