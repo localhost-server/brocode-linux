@@ -32,4 +32,12 @@ class TabCloseFocusTest {
         val fp3 = BroCliProvisioner.computeFingerprint(scriptsB, linksA)
         assertNotEquals(fp1, fp3)
     }
+
+    @Test
+    fun isBroShellMirrorPeer_distinguishesAdbBroShellFromWifiSsh() {
+        assertEquals(true, isBroShellMirrorPeer("ADB"))
+        assertEquals(true, isBroShellMirrorPeer("adb"))
+        assertEquals(false, isBroShellMirrorPeer("192.168.1.42"))
+        assertEquals(false, isBroShellMirrorPeer("PC"))
+    }
 }

@@ -906,7 +906,11 @@ object BroSshManager {
                 sock_obj.sendall(frame)
                 sock_obj.setblocking(False)
 
-            write_all(1, f"\033[36m[SSH live two-way session · {peer}]\033[0m\r\n".encode())
+            is_bro_shell = peer.upper() == "ADB"
+            if is_bro_shell:
+                write_all(1, "\033[36m[BroCode live two-way shell · ADB]\033[0m\r\n".encode("utf-8"))
+            else:
+                write_all(1, f"\033[36m[SSH live two-way session · {peer}]\033[0m\r\n".encode("utf-8"))
 
             r0, c0 = get_winsz()
             sock = None
@@ -922,7 +926,10 @@ object BroSshManager {
                     time.sleep(0.1)
 
             if sock is None:
-                write_all(1, f"\r\n\033[33m[Could not attach to SSH session ({peer}) — tap × to close]\033[0m\r\n".encode())
+                if is_bro_shell:
+                    write_all(1, "\r\n\033[33m[Could not attach to BroCode shell — tap × to close]\033[0m\r\n".encode("utf-8"))
+                else:
+                    write_all(1, f"\r\n\033[33m[Could not attach to SSH session ({peer}) — tap × to close]\033[0m\r\n".encode("utf-8"))
                 while True:
                     time.sleep(3600)
 
@@ -986,7 +993,10 @@ object BroSshManager {
                 except Exception:
                     pass
 
-            write_all(1, f"\r\n\033[33m[SSH session ({peer}) ended — tap × to close tab]\033[0m\r\n".encode())
+            if is_bro_shell:
+                write_all(1, "\r\n\033[33m[BroCode shell ended — tap × to close tab]\033[0m\r\n".encode("utf-8"))
+            else:
+                write_all(1, f"\r\n\033[33m[SSH session ({peer}) ended — tap × to close tab]\033[0m\r\n".encode("utf-8"))
             while True:
                 time.sleep(3600)
         """.trimIndent() + "\n"

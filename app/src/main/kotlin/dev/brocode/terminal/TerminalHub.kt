@@ -149,6 +149,9 @@ internal fun <T> reorderList(items: List<T>, fromIndex: Int, toIndex: Int): List
     return mutable
 }
 
+internal fun isBroShellMirrorPeer(peer: String): Boolean =
+    peer.trim().equals("ADB", ignoreCase = true)
+
 object TerminalHub {
     private const val TAG = "BroCodeHub"
     private val URL_REGEX = Regex("""https?://[^\s"'<>()\[\]]+""")
@@ -160,6 +163,7 @@ object TerminalHub {
     private var terminalViewRef: WeakReference<TerminalView>? = null
     private var nextTabId = 1
     private var nextLocalTabNum = 1
+    private var nextBroTabNum = 1
     private var nextSshTabNum = 1
 
     private val _isReady = MutableStateFlow(false)
@@ -226,6 +230,7 @@ object TerminalHub {
             pendingSessionInputs.clear()
             nextTabId = 1
             nextLocalTabNum = 1
+            nextBroTabNum = 1
             nextSshTabNum = 1
             for (tab in existing) {
                 try {
@@ -386,16 +391,16 @@ object TerminalHub {
             ?: _tabs.value.firstOrNull()?.session
     }
 
-    fun createNewTab(): SessionTab? {
+    fun createNewTab(isBroTab: Boolean = false): SessionTab? {
         val mgr = containerManager ?: return null
         if (!_isReady.value) return null
 
         val tabId = nextTabId++
-        val localNum = nextLocalTabNum++
+        val label = if (isBroTab) "BTab${nextBroTabNum++}" else "Tab${nextLocalTabNum++}"
         val session = mgr.createInteractiveSession(sessionClient)
         val newTab = SessionTab(
             id = tabId,
-            label = "Tab$localNum",
+            label = label,
             session = session,
             isSshMirror = false
         )
@@ -418,14 +423,14 @@ object TerminalHub {
                 return@post
             }
             val tabId = nextTabId++
-            val sshNum = nextSshTabNum++
-            val label = "SSH$sshNum"
+            val isBroShell = isBroShellMirrorPeer(peer)
+            val label = if (isBroShell) "BTab${nextBroTabNum++}" else "SSH${nextSshTabNum++}"
             val session = mgr.createSshMirrorSession(port, token, peer, sessionClient)
             val newTab = SessionTab(
                 id = tabId,
                 label = label,
                 session = session,
-                isSshMirror = true
+                isSshMirror = !isBroShell
             )
             _tabs.value = _tabs.value + newTab
             _activeTabId.value = tabId
@@ -534,6 +539,10 @@ object TerminalHub {
                 _tabs.value = emptyList()
                 _activeTabId.value = 0
                 pendingSessionInputs.clear()
+                nextTabId = 1
+                nextLocalTabNum = 1
+                nextBroTabNum = 1
+                nextSshTabNum = 1
             } finally {
                 finishLatch.countDown()
             }
@@ -787,7 +796,7 @@ object TerminalHub {
 
     fun openTabAndRun(command: String) {
         mainHandler.post {
-            val tab = createNewTab() ?: return@post
+            val tab = createNewTab(isBroTab = true) ?: return@post
             val payload = command.trimEnd() + "\n"
             if (tab.session.emulator == null || tab.session.pid <= 0) {
                 pendingSessionInputs.getOrPut(tab.session) { StringBuilder() }.append(payload)

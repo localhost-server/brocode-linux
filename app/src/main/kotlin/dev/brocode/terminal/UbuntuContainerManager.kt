@@ -596,6 +596,8 @@ class UbuntuContainerManager(private val context: Context) {
                 TZ="$tzId" \
                 DEBIAN_FRONTEND="${'$'}{DEBIAN_FRONTEND:-noninteractive}" \
                 BROCODE_ANDROID_REL="${Build.VERSION.RELEASE}" \
+                BROCODE_FORCE_MIRROR="${'$'}{BROCODE_FORCE_MIRROR:-}" \
+                BROCODE_MIRROR_PEER="${'$'}{BROCODE_MIRROR_PEER:-}" \
                 TMPDIR=/tmp \
                 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
                 "${'$'}@"
