@@ -17,6 +17,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
@@ -26,13 +29,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -54,6 +63,20 @@ internal fun SshServerDialog(
     val sshMirrorToTabs by BroSshManager.mirrorToTabs.collectAsState()
     val sshStatusMsg by BroSshManager.statusMessage.collectAsState()
     val sshErrorMsg by BroSshManager.errorMessage.collectAsState()
+
+    var editingPassword by remember { mutableStateOf(false) }
+    var passwordDraft by remember { mutableStateOf("") }
+
+    fun saveCustomPassword() {
+        BroSshManager.setCustomPassword(context, passwordDraft) { ok, msg ->
+            activity.runOnUiThread {
+                if (ok) {
+                    editingPassword = false
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     val displayIp = sshWifiIp ?: "<device-wifi-ip>"
     val sshCmd = "ssh -p ${BroSshManager.SSH_PORT} bro@$displayIp"
@@ -186,13 +209,13 @@ internal fun SshServerDialog(
                     )
                 }
 
-                // Compact Password Row
+                // Compact Password Row (view, copy, inline edit, or regenerate)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(7.dp))
                         .background(colors.chipFill)
-                        .border(1.dp, colors.effectiveBorderSubtle, RoundedCornerShape(7.dp))
+                        .border(1.dp, if (editingPassword) colors.uiBorder else colors.effectiveBorderSubtle, RoundedCornerShape(7.dp))
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -202,51 +225,110 @@ internal fun SshServerDialog(
                         color = colors.uiTextMuted,
                         fontSize = 11.sp
                     )
-                    Text(
-                        text = sshPassword.ifBlank { "—" },
-                        color = colors.uiText,
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "COPY",
-                        color = colors.uiBorder,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colors.chipFill)
-                            .clickable {
-                                val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                cb?.setPrimaryClip(ClipData.newPlainText("SSH Password", sshPassword))
-                                Toast.makeText(context, "Copied SSH password", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    )
-                    Text(
-                        text = "NEW",
-                        color = colors.uiText,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(colors.chipFill)
-                            .clickable {
-                                BroSshManager.regeneratePassword(context) { _, err ->
-                                    activity.runOnUiThread {
-                                        Toast.makeText(
-                                            context,
-                                            err ?: "Generated new SSH password",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                    if (editingPassword) {
+                        BasicTextField(
+                            value = passwordDraft,
+                            onValueChange = { if (it.length <= 64) passwordDraft = it },
+                            singleLine = true,
+                            cursorBrush = SolidColor(colors.uiBorder),
+                            textStyle = TextStyle(
+                                color = colors.uiText,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { saveCustomPassword() }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.popupBg)
+                                .border(1.dp, colors.effectiveBorder, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = "SAVE",
+                            color = Color.Black,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.uiBorder)
+                                .clickable { saveCustomPassword() }
+                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = "✕",
+                            color = colors.uiTextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .clickable { editingPassword = false }
+                                .padding(horizontal = 4.dp, vertical = 3.dp)
+                        )
+                    } else {
+                        Text(
+                            text = sshPassword.ifBlank { "—" },
+                            color = colors.uiText,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "COPY",
+                            color = colors.uiBorder,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.chipFill)
+                                .clickable {
+                                    val cb = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cb?.setPrimaryClip(ClipData.newPlainText("SSH Password", sshPassword))
+                                    Toast.makeText(context, "Copied SSH password", Toast.LENGTH_SHORT).show()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = "EDIT",
+                            color = colors.uiText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.chipFill)
+                                .clickable {
+                                    passwordDraft = sshPassword
+                                    editingPassword = true
+                                }
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                        Text(
+                            text = "NEW",
+                            color = colors.uiText,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.chipFill)
+                                .clickable {
+                                    BroSshManager.regeneratePassword(context) { _, err ->
+                                        activity.runOnUiThread {
+                                            Toast.makeText(
+                                                context,
+                                                err ?: "Generated new SSH password",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
                                     }
                                 }
-                            }
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    )
+                                .padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
                 }
 
                 // Compact Stream-to-Tabs Toggle Row

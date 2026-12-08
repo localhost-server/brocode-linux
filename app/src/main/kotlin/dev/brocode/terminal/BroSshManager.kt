@@ -74,7 +74,7 @@ object BroSshManager {
     private fun ensurePassword(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         var pass = prefs.getString(KEY_SSH_PASSWORD, null).orEmpty()
-        if (pass.length < 8) {
+        if (pass.length < 4) {
             pass = generatePassword(10)
             prefs.edit().putString(KEY_SSH_PASSWORD, pass).apply()
         }
@@ -386,6 +386,54 @@ object BroSshManager {
         }
         _running.value = false
         _statusMessage.value = "Stopped"
+    }
+
+    fun setCustomPassword(
+        context: Context,
+        rawPassword: String,
+        onDone: ((Boolean, String) -> Unit)? = null,
+    ) {
+        val cleaned = rawPassword.trim()
+        if (cleaned.length < 4) {
+            onDone?.invoke(false, "Password must be at least 4 characters")
+            return
+        }
+        if (cleaned.length > 64) {
+            onDone?.invoke(false, "Password must be 64 characters or fewer")
+            return
+        }
+        if (cleaned.any { it == '\n' || it == '\r' || it.code < 0x20 || it.code == 0x7f }) {
+            onDone?.invoke(false, "Password cannot contain control characters")
+            return
+        }
+        val appCtx = context.applicationContext
+        appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(KEY_SSH_PASSWORD, cleaned)
+            .apply()
+        _password.value = cleaned
+        executor.execute {
+            if (!TerminalHub.isReady.value) {
+                onDone?.invoke(true, "SSH password saved")
+                return@execute
+            }
+            try {
+                val mgr = TerminalHub.getManager(appCtx)
+                val escapedPass = cleaned.replace("'", "'\\''")
+                val res = mgr.execCommand(
+                    command = "printf 'bro:%s\\n' '$escapedPass' | chpasswd && usermod -U bro 2>/dev/null || true",
+                    timeoutSec = 20L,
+                    user = "root"
+                )
+                if (res.exitCode == 0) {
+                    onDone?.invoke(true, "SSH password updated")
+                } else {
+                    onDone?.invoke(false, "Password saved, apply failed: ${res.stderr.trim()}")
+                }
+            } catch (t: Throwable) {
+                onDone?.invoke(false, t.message ?: "Failed to apply password")
+            }
+        }
     }
 
     fun regeneratePassword(context: Context, onDone: ((String, String?) -> Unit)? = null) {
