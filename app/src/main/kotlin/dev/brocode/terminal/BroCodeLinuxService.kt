@@ -1019,7 +1019,7 @@ class BroCodeLinuxService : Service() {
                     .put("id", tab.id)
                     .put("label", tab.label)
                     .put("active", tab.id == activeId)
-                    .put("attachable", tab.attachPort != null && tab.attachToken != null)
+                    .put("attachable", !tab.isSshMirror && tab.attachPort != null && tab.attachToken != null)
                     .put("attached", TerminalHub.isTabRemoteAttached(tab.id))
                     .put("isSshMirror", tab.isSshMirror)
             )

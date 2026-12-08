@@ -521,6 +521,7 @@ object BroSshManager {
             import sys
             import termios
             import threading
+            import time
             import tty
             import urllib.request
 
@@ -722,7 +723,13 @@ object BroSshManager {
                         except BlockingIOError:
                             pass
                         except OSError:
+                            # BroCU SSH tab was closed — terminate this SSH session cleanly
+                            try:
+                                write_all(1, b"\r\n[SSH session closed from BroCU tab]\r\n")
+                            except OSError:
+                                pass
                             drop_mirror()
+                            break
 
                     if srv in rlist:
                         try:
@@ -756,7 +763,12 @@ object BroSshManager {
                             except BlockingIOError:
                                 pass
                             except OSError:
+                                try:
+                                    write_all(1, b"\r\n[SSH session closed from BroCU tab]\r\n")
+                                except OSError:
+                                    pass
                                 drop_mirror()
+                                break
                         else:
                             backlog.extend(data)
                             if len(backlog) > MAX_BACKLOG:
@@ -790,7 +802,16 @@ object BroSshManager {
                                 if b"\n" in auth_buf:
                                     line, rest = auth_buf.split(b"\n", 1)
                                     parts = line.decode("utf-8", "replace").strip().split()
-                                    if len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
+                                    if len(parts) >= 2 and parts[0] == "CLOSE" and parts[1] == token:
+                                        drop_pending()
+                                        try:
+                                            write_all(1, b"\r\n[SSH session closed from BroCU tab]\r\n")
+                                        except OSError:
+                                            pass
+                                        drop_mirror()
+                                        stop_requested = True
+                                        break
+                                    elif len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
                                         drop_mirror()
                                         mirror_sock = pending_sock
                                         pending_sock = None
@@ -818,14 +839,23 @@ object BroSshManager {
                         except BlockingIOError:
                             data = None
                         except OSError:
+                            # BroCU SSH tab was closed — disconnect the remote SSH session too
+                            try:
+                                write_all(1, b"\r\n[SSH session closed from BroCU tab]\r\n")
+                            except OSError:
+                                pass
                             drop_mirror()
-                            data = None
+                            break
                         if data is None:
                             continue
                         if len(data) == 0:
-                            # Tablet closed SSH tab; keep PC SSH alive!
+                            # BroCU SSH tab was closed — disconnect the remote SSH session too
+                            try:
+                                write_all(1, b"\r\n[SSH session closed from BroCU tab]\r\n")
+                            except OSError:
+                                pass
                             drop_mirror()
-                            continue
+                            break
                         mirror_in_buf.extend(data)
                         if not process_mirror_frames():
                             break
@@ -850,7 +880,14 @@ object BroSshManager {
                 except Exception:
                     pass
                 try:
-                    os.waitpid(pid, 0)
+                    for _ in range(10):
+                        wpid, _ = os.waitpid(pid, os.WNOHANG)
+                        if wpid == pid:
+                            break
+                        time.sleep(0.05)
+                    else:
+                        os.kill(pid, signal.SIGKILL)
+                        os.waitpid(pid, 0)
                 except Exception:
                     pass
         """.trimIndent() + "\n"
@@ -914,6 +951,7 @@ object BroSshManager {
                 sock_obj.sendall(frame)
                 sock_obj.setblocking(False)
 
+            initial_ppid = os.getppid()
             is_bro_shell = peer.upper() == "ADB"
             if is_bro_shell:
                 write_all(1, "\033[36m[BroCode live two-way shell · ADB]\033[0m\r\n".encode("utf-8"))
@@ -938,8 +976,9 @@ object BroSshManager {
                     write_all(1, "\r\n\033[33m[Could not attach to BroCode shell — tap × to close]\033[0m\r\n".encode("utf-8"))
                 else:
                     write_all(1, f"\r\n\033[33m[Could not attach to SSH session ({peer}) — tap × to close]\033[0m\r\n".encode("utf-8"))
-                while True:
-                    time.sleep(3600)
+                while initial_ppid <= 1 or os.getppid() == initial_ppid:
+                    time.sleep(0.5)
+                sys.exit(0)
 
             winsz_dirty = [False]
             def on_winch(_signum=None, _frame=None):
@@ -953,8 +992,13 @@ object BroSshManager {
             except Exception:
                 old_tty = None
 
+            tab_closed = False
+
             try:
                 while True:
+                    if initial_ppid > 1 and os.getppid() != initial_ppid:
+                        tab_closed = True
+                        break
                     if winsz_dirty[0]:
                         winsz_dirty[0] = False
                         nr, nc = get_winsz()
@@ -1001,12 +1045,14 @@ object BroSshManager {
                 except Exception:
                     pass
 
+            if tab_closed:
+                sys.exit(0)
             if is_bro_shell:
                 write_all(1, "\r\n\033[33m[BroCode shell ended — tap × to close tab]\033[0m\r\n".encode("utf-8"))
             else:
                 write_all(1, f"\r\n\033[33m[SSH session ({peer}) ended — tap × to close tab]\033[0m\r\n".encode("utf-8"))
-            while True:
-                time.sleep(3600)
+            while initial_ppid <= 1 or os.getppid() == initial_ppid:
+                time.sleep(0.5)
         """.trimIndent() + "\n"
 
         val mirrorFile = File(binDir, "bro-ssh-mirror")

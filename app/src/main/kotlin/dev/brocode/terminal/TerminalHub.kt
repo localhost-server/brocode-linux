@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.lang.ref.WeakReference
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -250,6 +252,7 @@ object TerminalHub {
             nextBroTabNum = 1
             nextSshTabNum = 1
             for (tab in existing) {
+                notifyTabBrokerCloseAsync(tab)
                 try {
                     tab.session.finishIfRunning()
                 } catch (_: Exception) {}
@@ -477,6 +480,21 @@ object TerminalHub {
         }
     }
 
+    private fun notifyTabBrokerCloseAsync(tab: SessionTab) {
+        val port = tab.attachPort ?: return
+        val token = tab.attachToken ?: return
+        ioScope.launch {
+            try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress("127.0.0.1", port), 1000)
+                    s.soTimeout = 1000
+                    s.getOutputStream().write("CLOSE $token\n".toByteArray(Charsets.US_ASCII))
+                    s.getOutputStream().flush()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+
     fun findAttachableTab(query: String): TabAttachEndpoint? {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return null
@@ -494,6 +512,7 @@ object TerminalHub {
                 liveTabs.firstOrNull { it.label.equals(trimmed, ignoreCase = true) }
             }
         } ?: return null
+        if (match.isSshMirror) return null
         val port = match.attachPort ?: return null
         val token = match.attachToken ?: return null
         return TabAttachEndpoint(match.id, match.label, port, token)
@@ -529,7 +548,9 @@ object TerminalHub {
                 id = tabId,
                 label = label,
                 session = session,
-                isSshMirror = !isBroShell
+                isSshMirror = !isBroShell,
+                attachPort = port,
+                attachToken = token
             )
             _tabs.value = _tabs.value + newTab
             _activeTabId.value = tabId
@@ -576,6 +597,7 @@ object TerminalHub {
         val target = current[closedIdx]
         brokerWaiters.remove(tabId)?.complete(null)
         tabRemoteAttachCounts.remove(tabId)
+        notifyTabBrokerCloseAsync(target)
         target.session.finishIfRunning()
         val remaining = current.filterNot { it.id == tabId }
         _tabs.value = remaining

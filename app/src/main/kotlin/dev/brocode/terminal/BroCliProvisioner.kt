@@ -1684,6 +1684,7 @@ object BroCliProvisioner {
             MAX_BACKLOG = 32768
             MAX_OUT_BUF = 262144
             stop_requested = False
+            initial_ppid = os.getppid()
 
             def get_phone_winsz():
                 try:
@@ -1782,6 +1783,8 @@ object BroCliProvisioner {
 
             try:
                 while not stop_requested:
+                    if initial_ppid > 1 and os.getppid() != initial_ppid:
+                        break
                     watch = [0, master_fd, srv]
                     wwatch = []
                     if remote_sock is not None:
@@ -1867,7 +1870,12 @@ object BroCliProvisioner {
                                 if b"\n" in auth_buf:
                                     line, rest = auth_buf.split(b"\n", 1)
                                     parts = line.decode("utf-8", "replace").strip().split()
-                                    if len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
+                                    if len(parts) >= 2 and parts[0] == "CLOSE" and parts[1] == token:
+                                        drop_pending()
+                                        drop_remote()
+                                        stop_requested = True
+                                        break
+                                    elif len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
                                         drop_remote()
                                         remote_sock = pending_sock
                                         pending_sock = None
