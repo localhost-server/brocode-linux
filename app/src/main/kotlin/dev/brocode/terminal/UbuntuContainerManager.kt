@@ -664,9 +664,9 @@ class UbuntuContainerManager(private val context: Context) {
                 val backupCmd = """
                     if command -v pigz >/dev/null 2>&1; then
                       CORES="${'$'}(nproc 2>/dev/null || echo 4)"
-                      tar -I "pigz -p ${'$'}CORES" -cf "/tmp/$outName" --exclude=./storage --exclude=./.cache -C /home/bro .
+                      tar -I "pigz -p ${'$'}CORES" -cf "/tmp/$outName" --exclude=./storage --exclude=./.cache --exclude=./.npm/_cacache --exclude='.proot.l2s.*' -C /home/bro .
                     else
-                      tar -czf "/tmp/$outName" --exclude=./storage --exclude=./.cache -C /home/bro .
+                      tar -czf "/tmp/$outName" --exclude=./storage --exclude=./.cache --exclude=./.npm/_cacache --exclude='.proot.l2s.*' -C /home/bro .
                     fi
                 """.trimIndent()
                 val res = execCommand(
