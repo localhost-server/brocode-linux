@@ -1,8 +1,10 @@
 package dev.brocode.terminal
 
+import android.os.Environment
 import android.util.Log
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -108,12 +110,26 @@ object BroNativeCompute {
         } catch (_: Exception) {
             return null
         }
-        // Keep strictly inside rootfsDir (blocks ../ traversal and escaping symlinks)
+        // Keep strictly inside rootfsDir (or /sdcard if resolved via ~/storage/* symlinks or /sdcard prefix)
         val rootPath = rootCanonical.path
-        if (target.path != rootPath && !target.path.startsWith("$rootPath/")) {
-            return null
+        if (target.path == rootPath || target.path.startsWith("$rootPath/")) {
+            return target
         }
-        return target
+        val extCanonical = try { Environment.getExternalStorageDirectory().canonicalFile.path } catch (_: Exception) { null }
+        if (extCanonical != null && (target.path == extCanonical || target.path.startsWith("$extCanonical/"))) {
+            return target
+        }
+        if (cleaned == "/sdcard" || cleaned.startsWith("/sdcard/")) {
+            val sdTarget = try {
+                File(Environment.getExternalStorageDirectory(), cleaned.removePrefix("/sdcard").removePrefix("/")).canonicalFile
+            } catch (_: Exception) {
+                return null
+            }
+            if (extCanonical != null && (sdTarget.path == extCanonical || sdTarget.path.startsWith("$extCanonical/"))) {
+                return sdTarget
+            }
+        }
+        return null
     }
 
     fun fsBench(rootfsDir: File, ubuntuPath: String, hashContents: Boolean): JSONObject {
@@ -129,6 +145,14 @@ object BroNativeCompute {
             .put("ubuntuPath", ubuntuPath)
     }
 
+    private val allowedHostApplets = setOf(
+        "find", "grep", "egrep", "fgrep", "awk", "sed", "wc", "sort", "uniq", "tr",
+        "cut", "head", "tail", "cat", "ls", "stat", "du", "md5sum", "sha1sum",
+        "sha256sum", "sha512sum", "tar", "gzip", "gunzip", "zcat", "xz", "unxz",
+        "bzip2", "bunzip2", "cp", "mv", "rm", "mkdir", "diff", "cmp", "strings",
+        "hexdump", "od", "base64"
+    )
+
     fun nativeHostBusyboxExec(
         busyboxBin: String,
         rootfsDir: File,
@@ -138,6 +162,21 @@ object BroNativeCompute {
     ): JSONObject {
         if (args.isEmpty()) {
             return JSONObject().put("ok", false).put("error", "Missing command args")
+        }
+        val applet = args.first().trim()
+        if (applet !in allowedHostApplets) {
+            return JSONObject().put("ok", false).put("error", "Applet '$applet' is not permitted in native host exec")
+        }
+        for (a in args.drop(1)) {
+            if (a.contains("shared_prefs") || a.contains("/data/data") || a.contains("/data/user") || a.contains("/proc/self")) {
+                return JSONObject().put("ok", false).put("error", "Restricted host path rejected")
+            }
+            if (a.startsWith("/") && !a.startsWith("/sdcard")) {
+                val resolved = resolveUbuntuPathToHost(rootfsDir, a)
+                if (resolved == null) {
+                    return JSONObject().put("ok", false).put("error", "Argument path escapes Ubuntu rootfs: $a")
+                }
+            }
         }
         val cwdFile = resolveUbuntuPathToHost(rootfsDir, ubuntuCwd)
             ?: return JSONObject().put("ok", false).put("error", "CWD escapes Ubuntu rootfs")
@@ -153,6 +192,7 @@ object BroNativeCompute {
             .directory(cwdFile)
             .redirectErrorStream(false)
         val proc = pb.start()
+        try { proc.outputStream.close() } catch (_: Exception) {}
 
         val stdoutBuf = StringBuilder()
         val stderrBuf = StringBuilder()
@@ -203,7 +243,7 @@ object BroNativeCompute {
             .put("engine", "native-host-zero-proot-busybox")
             .put("exitCode", exitCode)
             .put("timedOut", !finished)
-            .put("elapsedMs", String.format("%.3f", elapsedMs).toDouble())
+            .put("elapsedMs", String.format(Locale.US, "%.3f", elapsedMs).toDouble())
             .put("stdout", stdoutBuf.toString())
             .put("stderr", stderrBuf.toString())
     }

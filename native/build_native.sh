@@ -31,16 +31,30 @@ aarch64-linux-gnu-gcc -shared -nostdlib -fPIC -fno-builtin -Wl,-soname,libc.so -
 aarch64-linux-gnu-gcc -shared -nostdlib -fPIC -fno-builtin -Wl,-soname,libdl.so -o "$STUBS/libdl.so" "$STUBS/libdl_stub.c"
 
 echo "=== 3. Compiling libbro_compute.so (ARM64 NEON + Vulkan 1.3 + 16KB page aligned) ==="
+JNI_INCLUDE_DIR="${JAVA_HOME:-}"
+if [ -z "$JNI_INCLUDE_DIR" ] || [ ! -f "$JNI_INCLUDE_DIR/include/jni.h" ]; then
+  JNI_H="$(find /usr/lib/jvm -maxdepth 3 -name jni.h 2>/dev/null | head -n 1 || true)"
+  if [ -n "$JNI_H" ]; then
+    JNI_INCLUDE_DIR="$(dirname "$(dirname "$JNI_H")")"
+  fi
+fi
+if [ -z "$JNI_INCLUDE_DIR" ] || [ ! -f "$JNI_INCLUDE_DIR/include/jni.h" ]; then
+  echo "ERROR: Could not locate JDK jni.h. Set JAVA_HOME." >&2
+  exit 1
+fi
+echo "Using JNI headers from: $JNI_INCLUDE_DIR/include"
+
 aarch64-linux-gnu-gcc \
-  -shared -fPIC -O3 -march=armv8-a+simd -ffast-math \
+  -shared -fPIC -O3 -march=armv8-a+simd \
   -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 \
   -fno-stack-protector -fno-asynchronous-unwind-tables -fno-exceptions \
   -fvisibility=hidden -nostdlib \
   -Wall -Wextra \
-  -I/home/kali/BurpSuiteCommunity/jre/include \
-  -I/home/kali/BurpSuiteCommunity/jre/include/linux \
+  -I"$JNI_INCLUDE_DIR/include" \
+  -I"$JNI_INCLUDE_DIR/include/linux" \
   -I"$DIR" \
   -Wl,-z,max-page-size=16384 \
+  -Wl,-z,relro,-z,now \
   -Wl,-soname,libbro_compute.so \
   -Wl,--no-undefined \
   -o "$OUT_SO" \

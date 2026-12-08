@@ -41,7 +41,9 @@ extern int dlclose(void *handle);
 #define AT_FDCWD            (-100)
 #define AT_SYMLINK_NOFOLLOW 0x100
 #define O_RDONLY            0
+#define O_NONBLOCK          0x800
 #define O_DIRECTORY         0x4000
+#define O_NOFOLLOW          0x10000
 #define O_CLOEXEC           0x80000
 #define CLOCK_MONOTONIC     1
 
@@ -1019,7 +1021,6 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuMatmul(JNIEnv *env, jclass c
         goto cleanup_bufs;
     }
 
-    /* Descriptor pool + set */
     VkDescriptorPoolSize dps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3 };
     VkDescriptorPool dp = 0;
     VkDescriptorPoolCreateInfo dpci;
@@ -1028,7 +1029,13 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuMatmul(JNIEnv *env, jclass c
     dpci.maxSets = 1;
     dpci.poolSizeCount = 1;
     dpci.pPoolSizes = &dps;
-    g_vk.vkCreateDescriptorPool(c.dev, &dpci, NULL, &dp);
+    VkCommandPool cp = 0;
+    VkCommandBuffer cb = NULL;
+    VkFence fence = 0;
+    if (g_vk.vkCreateDescriptorPool(c.dev, &dpci, NULL, &dp) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateDescriptorPool failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
     VkDescriptorSet ds = 0;
     VkDescriptorSetAllocateInfo dsai;
@@ -1037,7 +1044,10 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuMatmul(JNIEnv *env, jclass c
     dsai.descriptorPool = dp;
     dsai.descriptorSetCount = 1;
     dsai.pSetLayouts = &dsl;
-    g_vk.vkAllocateDescriptorSets(c.dev, &dsai, &ds);
+    if (g_vk.vkAllocateDescriptorSets(c.dev, &dsai, &ds) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkAllocateDescriptorSets failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
     VkDescriptorBufferInfo dbis[3] = {
         { bufA, 0, bufBytes },
@@ -1057,39 +1067,51 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuMatmul(JNIEnv *env, jclass c
     g_vk.vkUpdateDescriptorSets(c.dev, 3, wds, 0, NULL);
 
     /* Command pool + buffer + fence */
-    VkCommandPool cp = 0;
     VkCommandPoolCreateInfo cmdpci;
     memset(&cmdpci, 0, sizeof(cmdpci));
     cmdpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cmdpci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
     cmdpci.queueFamilyIndex = c.queueFamily;
-    g_vk.vkCreateCommandPool(c.dev, &cmdpci, NULL, &cp);
+    if (g_vk.vkCreateCommandPool(c.dev, &cmdpci, NULL, &cp) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateCommandPool failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
-    VkCommandBuffer cb = NULL;
     VkCommandBufferAllocateInfo cbai;
     memset(&cbai, 0, sizeof(cbai));
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.commandPool = cp;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbai.commandBufferCount = 1;
-    g_vk.vkAllocateCommandBuffers(c.dev, &cbai, &cb);
+    if (g_vk.vkAllocateCommandBuffers(c.dev, &cbai, &cb) != VK_SUCCESS || !cb) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkAllocateCommandBuffers failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
-    VkFence fence = 0;
     VkFenceCreateInfo fci;
     memset(&fci, 0, sizeof(fci));
     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    g_vk.vkCreateFence(c.dev, &fci, NULL, &fence);
+    if (g_vk.vkCreateFence(c.dev, &fci, NULL, &fence) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateFence failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
     /* Record once (reusable command buffer!) */
     VkCommandBufferBeginInfo cbbi;
     memset(&cbbi, 0, sizeof(cbbi));
     cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    g_vk.vkBeginCommandBuffer(cb, &cbbi);
+    if (g_vk.vkBeginCommandBuffer(cb, &cbbi) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkBeginCommandBuffer failed\"}");
+        goto cleanup_matmul_pipe;
+    }
     g_vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     g_vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, NULL);
     g_vk.vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(uint32_t), &N);
     g_vk.vkCmdDispatch(cb, N / 64u, N / 64u, 1u);
-    g_vk.vkEndCommandBuffer(cb);
+    if (g_vk.vkEndCommandBuffer(cb) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkEndCommandBuffer failed\"}");
+        goto cleanup_matmul_pipe;
+    }
 
     VkSubmitInfo si;
     memset(&si, 0, sizeof(si));
@@ -1288,7 +1310,13 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuFma(JNIEnv *env, jclass cls,
     dpci.maxSets = 1;
     dpci.poolSizeCount = 1;
     dpci.pPoolSizes = &dps;
-    g_vk.vkCreateDescriptorPool(c.dev, &dpci, NULL, &dp);
+    VkCommandPool cp = 0;
+    VkCommandBuffer cb = NULL;
+    VkFence fence = 0;
+    if (g_vk.vkCreateDescriptorPool(c.dev, &dpci, NULL, &dp) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateDescriptorPool failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
     VkDescriptorSet ds = 0;
     VkDescriptorSetAllocateInfo dsai;
@@ -1297,7 +1325,10 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuFma(JNIEnv *env, jclass cls,
     dsai.descriptorPool = dp;
     dsai.descriptorSetCount = 1;
     dsai.pSetLayouts = &dsl;
-    g_vk.vkAllocateDescriptorSets(c.dev, &dsai, &ds);
+    if (g_vk.vkAllocateDescriptorSets(c.dev, &dsai, &ds) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkAllocateDescriptorSets failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
     VkDescriptorBufferInfo dbis[2] = { { bufIn, 0, bufBytes }, { bufOut, 0, bufBytes } };
     VkWriteDescriptorSet wds[2];
@@ -1312,37 +1343,49 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuFma(JNIEnv *env, jclass cls,
     }
     g_vk.vkUpdateDescriptorSets(c.dev, 2, wds, 0, NULL);
 
-    VkCommandPool cp = 0;
     VkCommandPoolCreateInfo cmdpci;
     memset(&cmdpci, 0, sizeof(cmdpci));
     cmdpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     cmdpci.queueFamilyIndex = c.queueFamily;
-    g_vk.vkCreateCommandPool(c.dev, &cmdpci, NULL, &cp);
+    if (g_vk.vkCreateCommandPool(c.dev, &cmdpci, NULL, &cp) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateCommandPool failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
-    VkCommandBuffer cb = NULL;
     VkCommandBufferAllocateInfo cbai;
     memset(&cbai, 0, sizeof(cbai));
     cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
     cbai.commandPool = cp;
     cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbai.commandBufferCount = 1;
-    g_vk.vkAllocateCommandBuffers(c.dev, &cbai, &cb);
+    if (g_vk.vkAllocateCommandBuffers(c.dev, &cbai, &cb) != VK_SUCCESS || !cb) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkAllocateCommandBuffers failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
-    VkFence fence = 0;
     VkFenceCreateInfo fci;
     memset(&fci, 0, sizeof(fci));
     fci.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-    g_vk.vkCreateFence(c.dev, &fci, NULL, &fence);
+    if (g_vk.vkCreateFence(c.dev, &fci, NULL, &fence) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkCreateFence failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
     VkCommandBufferBeginInfo cbbi;
     memset(&cbbi, 0, sizeof(cbbi));
     cbbi.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-    g_vk.vkBeginCommandBuffer(cb, &cbbi);
+    if (g_vk.vkBeginCommandBuffer(cb, &cbbi) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkBeginCommandBuffer failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
     g_vk.vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
     g_vk.vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, NULL);
     g_vk.vkCmdPushConstants(cb, pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushData), pushData);
     g_vk.vkCmdDispatch(cb, count / 256u, 1u, 1u);
-    g_vk.vkEndCommandBuffer(cb);
+    if (g_vk.vkEndCommandBuffer(cb) != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkEndCommandBuffer failed for FMA\"}");
+        goto cleanup_fma_pipe;
+    }
 
     VkSubmitInfo si;
     memset(&si, 0, sizeof(si));
@@ -1351,24 +1394,36 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuFma(JNIEnv *env, jclass cls,
     si.pCommandBuffers = &cb;
 
     /* Warmup */
-    g_vk.vkQueueSubmit(c.queue, 1, &si, fence);
-    g_vk.vkWaitForFences(c.dev, 1, &fence, 1, 10000000000ULL);
+    VkResult fmaSub = g_vk.vkQueueSubmit(c.queue, 1, &si, fence);
+    VkResult fmaWait = (fmaSub == VK_SUCCESS) ? g_vk.vkWaitForFences(c.dev, 1, &fence, 1, 10000000000ULL) : fmaSub;
+    if (fmaWait != VK_SUCCESS) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"Vulkan FMA warmup failed (%d)\"}", fmaWait);
+        goto cleanup_fma_pipe;
+    }
     g_vk.vkResetFences(c.dev, 1, &fence);
 
     /* 3 timed runs */
     double minMs = 1e18, sumMs = 0.0;
     for (int r = 0; r < 3; r++) {
         double t0 = now_ms();
-        g_vk.vkQueueSubmit(c.queue, 1, &si, fence);
-        g_vk.vkWaitForFences(c.dev, 1, &fence, 1, 10000000000ULL);
+        fmaSub = g_vk.vkQueueSubmit(c.queue, 1, &si, fence);
+        fmaWait = (fmaSub == VK_SUCCESS) ? g_vk.vkWaitForFences(c.dev, 1, &fence, 1, 10000000000ULL) : fmaSub;
         double dt = now_ms() - t0;
+        if (fmaWait != VK_SUCCESS) {
+            snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"Vulkan FMA dispatch failed (%d)\"}", fmaWait);
+            goto cleanup_fma_pipe;
+        }
         g_vk.vkResetFences(c.dev, 1, &fence);
+        if (dt < 0.001) dt = 0.001;
         sumMs += dt;
         if (dt < minMs) minMs = dt;
     }
     double avgMs = sumMs / 3.0;
 
-    g_vk.vkMapMemory(c.dev, memOut, 0, VK_WHOLE_SIZE, 0, (void **)&pOut);
+    if (g_vk.vkMapMemory(c.dev, memOut, 0, VK_WHOLE_SIZE, 0, (void **)&pOut) != VK_SUCCESS || !pOut) {
+        snprintf(out, sizeof(out), "{\"ok\":false,\"error\":\"vkMapMemory failed on FMA output\"}");
+        goto cleanup_fma_pipe;
+    }
     float maxErr = 0.0f;
     for (uint32_t i = 0; i < 16; i++) {
         float x0 = 0.5f + (float)(i % 1024u) * 0.001f;
@@ -1398,13 +1453,14 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeGpuFma(JNIEnv *env, jclass cls,
         maxErr, (maxErr < 1e-2f) ? "true" : "false"
     );
 
-    g_vk.vkDestroyFence(c.dev, fence, NULL);
-    g_vk.vkDestroyCommandPool(c.dev, cp, NULL);
-    g_vk.vkDestroyDescriptorPool(c.dev, dp, NULL);
-    g_vk.vkDestroyPipeline(c.dev, pipe, NULL);
-    g_vk.vkDestroyPipelineLayout(c.dev, pl, NULL);
-    g_vk.vkDestroyDescriptorSetLayout(c.dev, dsl, NULL);
-    g_vk.vkDestroyShaderModule(c.dev, sm, NULL);
+cleanup_fma_pipe:
+    if (fence) g_vk.vkDestroyFence(c.dev, fence, NULL);
+    if (cp) g_vk.vkDestroyCommandPool(c.dev, cp, NULL);
+    if (dp) g_vk.vkDestroyDescriptorPool(c.dev, dp, NULL);
+    if (pipe) g_vk.vkDestroyPipeline(c.dev, pipe, NULL);
+    if (pl) g_vk.vkDestroyPipelineLayout(c.dev, pl, NULL);
+    if (dsl) g_vk.vkDestroyDescriptorSetLayout(c.dev, dsl, NULL);
+    if (sm) g_vk.vkDestroyShaderModule(c.dev, sm, NULL);
 
 done_fma:
     if (memOut) g_vk.vkFreeMemory(c.dev, memOut, NULL);
@@ -1480,10 +1536,13 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeCpuMatmul(JNIEnv *env, jclass c
     }
 
     bro_pthread_t tids[16];
+    int spawned[16];
     CpuMatmulTask tasks[16];
     double minMs = 1e18, sumMs = 0.0;
 
     for (int it = 0; it < iters; it++) {
+        memset(tids, 0, sizeof(tids));
+        memset(spawned, 0, sizeof(spawned));
         double t0 = now_ms();
         uint32_t rowsPer = N / (uint32_t)threads;
         for (int ti = 0; ti < threads; ti++) {
@@ -1494,14 +1553,22 @@ Java_dev_brocode_terminal_BroNativeCompute_nativeCpuMatmul(JNIEnv *env, jclass c
             tasks[ti].rowStart = (uint32_t)ti * rowsPer;
             tasks[ti].rowEnd = (ti == threads - 1) ? N : (uint32_t)(ti + 1) * rowsPer;
             if (ti > 0) {
-                pthread_create(&tids[ti], NULL, cpu_matmul_worker, &tasks[ti]);
+                if (pthread_create(&tids[ti], NULL, cpu_matmul_worker, &tasks[ti]) == 0) {
+                    spawned[ti] = 1;
+                } else {
+                    /* Fallback: execute inline on current thread if pthread_create fails */
+                    cpu_matmul_worker(&tasks[ti]);
+                }
             }
         }
         cpu_matmul_worker(&tasks[0]);
         for (int ti = 1; ti < threads; ti++) {
-            pthread_join(tids[ti], NULL);
+            if (spawned[ti]) {
+                pthread_join(tids[ti], NULL);
+            }
         }
         double dt = now_ms() - t0;
+        if (dt < 0.001) dt = 0.001;
         sumMs += dt;
         if (dt < minMs) minMs = dt;
     }
@@ -1543,13 +1610,16 @@ typedef struct {
 
 static void fs_walk(int dirfd, FsStats *st, int depth) {
     if (depth > 48) return;
-    uint8_t dentBuf[16384];
+    /* Heap-allocate getdents64 buffer so 48 levels of recursion never overflow Android's thread stack */
+    uint8_t *dentBuf = (uint8_t *)malloc(16384);
+    if (!dentBuf) return;
     for (;;) {
-        int64_t nread = sys_call4(SYS_getdents64, dirfd, (int64_t)dentBuf, sizeof(dentBuf), 0);
+        int64_t nread = sys_call4(SYS_getdents64, dirfd, (int64_t)dentBuf, 16384, 0);
         if (nread <= 0) break;
         int64_t pos = 0;
-        while (pos < nread) {
+        while (pos + (int64_t)sizeof(struct k_dirent64) <= nread) {
             struct k_dirent64 *d = (struct k_dirent64 *)(dentBuf + pos);
+            if (d->d_reclen < sizeof(struct k_dirent64) || pos + d->d_reclen > nread) break;
             pos += d->d_reclen;
             const char *name = d->d_name;
             if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
@@ -1563,16 +1633,18 @@ static void fs_walk(int dirfd, FsStats *st, int depth) {
             uint32_t ftype = sb.st_mode & S_IFMT;
             if (ftype == S_IFDIR) {
                 st->dirs++;
-                int64_t subfd = sys_call4(SYS_openat, dirfd, (int64_t)name, O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+                int64_t subfd = sys_call4(SYS_openat, dirfd, (int64_t)name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC, 0);
                 if (subfd >= 0) {
                     fs_walk((int)subfd, st, depth + 1);
                     sys_call4(SYS_close, subfd, 0, 0, 0);
                 }
             } else if (ftype == S_IFREG) {
                 st->files++;
-                st->totalBytes += (uint64_t)sb.st_size;
+                if (sb.st_size > 0) {
+                    st->totalBytes += (uint64_t)sb.st_size;
+                }
                 if (st->hashContents && sb.st_size > 0 && sb.st_size <= (8 * 1024 * 1024)) {
-                    int64_t ffd = sys_call4(SYS_openat, dirfd, (int64_t)name, O_RDONLY | O_CLOEXEC, 0);
+                    int64_t ffd = sys_call4(SYS_openat, dirfd, (int64_t)name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
                     if (ffd >= 0) {
                         uint64_t h = st->contentHash;
                         for (;;) {
@@ -1592,6 +1664,7 @@ static void fs_walk(int dirfd, FsStats *st, int depth) {
             }
         }
     }
+    free(dentBuf);
 }
 
 __attribute__((visibility("default")))

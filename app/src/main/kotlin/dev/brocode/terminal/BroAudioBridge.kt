@@ -1039,6 +1039,10 @@ object BroAudioBridge {
         }
     }
 
+    private val micTestGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    @Volatile
+    private var activeMicTestRecorder: AudioRecord? = null
+
     /**
      * Starts a short (up to 15s) in-app live microphone monitor that drives
      * [activeRoutedMic] and [micRmsLevel] so the user can test their mic directly
@@ -1054,6 +1058,7 @@ object BroAudioBridge {
         if (!micTestRunning.compareAndSet(false, true)) {
             return true
         }
+        val myGen = micTestGeneration.incrementAndGet()
         _micTestActive.value = true
         Thread({
             val rate = 16000
@@ -1064,12 +1069,15 @@ object BroAudioBridge {
 
             val targetMic = resolveDeviceInfo(appCtx, isInput = true, requestedIdOrName = null)
             val btMic = targetMic?.takeIf { isBluetoothInput(it.type) }
-            if (btMic != null) {
-                acquireBluetoothCommunication(appCtx, btMic)
-            }
-
+            var btAcquired = false
             var recorder: AudioRecord? = null
             try {
+                if (btMic != null && micTestRunning.get() && micTestGeneration.get() == myGen) {
+                    acquireBluetoothCommunication(appCtx, btMic)
+                    btAcquired = true
+                }
+                if (!micTestRunning.get() || micTestGeneration.get() != myGen) return@Thread
+
                 val fmt = AudioFormat.Builder()
                     .setSampleRate(rate)
                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -1095,13 +1103,15 @@ object BroAudioBridge {
                     } catch (_: Exception) {}
                 }
                 val rec = recorder ?: return@Thread
+                activeMicTestRecorder = rec
                 if (targetMic != null) {
                     try { rec.setPreferredDevice(targetMic) } catch (_: Exception) {}
                 }
+                if (!micTestRunning.get() || micTestGeneration.get() != myGen) return@Thread
                 rec.startRecording()
                 val buf = ByteArray(chunkBytes)
                 val deadline = System.currentTimeMillis() + maxDurationMs
-                while (micTestRunning.get() && System.currentTimeMillis() < deadline) {
+                while (micTestRunning.get() && micTestGeneration.get() == myGen && System.currentTimeMillis() < deadline) {
                     val read = rec.read(buf, 0, buf.size)
                     if (read > 0) {
                         val actual = rec.routedDevice ?: targetMic
@@ -1114,14 +1124,19 @@ object BroAudioBridge {
             } catch (e: Exception) {
                 Log.w(TAG, "Mic test monitor stopped: ${e.message}")
             } finally {
-                micTestRunning.set(false)
-                _micTestActive.value = false
-                _activeRoutedMic.value = null
-                _micRmsLevel.value = 0f
+                if (activeMicTestRecorder === recorder) {
+                    activeMicTestRecorder = null
+                }
                 try { recorder?.stop() } catch (_: Exception) {}
                 try { recorder?.release() } catch (_: Exception) {}
-                if (btMic != null) {
+                if (btAcquired) {
                     releaseBluetoothCommunication(appCtx)
+                }
+                if (micTestGeneration.get() == myGen) {
+                    micTestRunning.set(false)
+                    _micTestActive.value = false
+                    _activeRoutedMic.value = null
+                    _micRmsLevel.value = 0f
                 }
             }
         }, "BroMicTest").apply {
@@ -1132,7 +1147,10 @@ object BroAudioBridge {
     }
 
     fun stopMicTestMonitor() {
+        micTestGeneration.incrementAndGet()
         micTestRunning.set(false)
+        _micTestActive.value = false
+        try { activeMicTestRecorder?.stop() } catch (_: Exception) {}
     }
 
     private fun computeNormalizedRmsS16(buf: ByteArray, len: Int): Float {

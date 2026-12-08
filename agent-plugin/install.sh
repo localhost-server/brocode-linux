@@ -52,12 +52,17 @@ fi
 
 copy_plugin_tree() {
   local dest="$1"
+  local staging="${dest}.staging.$$"
   mkdir -p "$(dirname "$dest")"
+  rm -rf "$staging"
+  mkdir -p "$staging"
+  cp -a "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/mcp_config.json" "$staging/"
+  cp -a "$SCRIPT_DIR/.claude-plugin" "$SCRIPT_DIR/assets" "$SCRIPT_DIR/rules" "$SCRIPT_DIR/skills" "$SCRIPT_DIR/scripts" "$staging/"
+  find "$staging" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+  find "$staging" -type f -name "*.pyc" -delete 2>/dev/null || true
+  chmod +x "$staging/scripts/"*.py
   rm -rf "$dest"
-  mkdir -p "$dest"
-  cp -a "$SCRIPT_DIR/plugin.json" "$SCRIPT_DIR/mcp_config.json" "$dest/"
-  cp -a "$SCRIPT_DIR/.claude-plugin" "$SCRIPT_DIR/assets" "$SCRIPT_DIR/rules" "$SCRIPT_DIR/skills" "$SCRIPT_DIR/scripts" "$dest/"
-  chmod +x "$dest/scripts/"*.py
+  mv "$staging" "$dest"
 }
 
 # 1. Stage canonical shared copy (used by Claude Code MCP & `brocode` CLI)
@@ -75,7 +80,11 @@ if [ "$DO_AGY" -eq 1 ]; then
   copy_plugin_tree "$AGY_PLUGIN_DIR"
   echo "[agy] Installed plugin -> $AGY_PLUGIN_DIR"
   if command -v agy >/dev/null 2>&1; then
-    agy plugin validate --strict "$AGY_PLUGIN_DIR" >/dev/null && echo "[agy] Strict validation: PASSED"
+    if agy plugin validate --strict "$AGY_PLUGIN_DIR" >/dev/null; then
+      echo "[agy] Strict validation: PASSED"
+    else
+      echo "[agy] Warning: strict validation reported an issue (continuing install)" >&2
+    fi
   fi
 fi
 
@@ -97,26 +106,42 @@ if [ "$DO_CLAUDE" -eq 1 ]; then
   else
     # Register directly in ~/.claude.json (standard Claude Code user-scope MCP config) safely via python3
     python3 - "${HOME}/.claude.json" "$MCP_SCRIPT" <<'PY'
-import json, sys
+import json, os, sys, tempfile
 from pathlib import Path
 
 cfg_path = Path(sys.argv[1])
 mcp_script = sys.argv[2]
 data = {}
 if cfg_path.exists():
-    try:
-        loaded = json.loads(cfg_path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            data = loaded
-    except Exception:
-        data = {}
+    raw = cfg_path.read_text(encoding="utf-8")
+    if raw.strip():
+        try:
+            loaded = json.loads(raw)
+        except json.JSONDecodeError as e:
+            sys.stderr.write(f"[claude] Refusing to overwrite invalid JSON in {cfg_path}: {e}\n")
+            sys.exit(1)
+        if not isinstance(loaded, dict):
+            sys.stderr.write(f"[claude] Refusing to overwrite non-object JSON in {cfg_path}\n")
+            sys.exit(1)
+        data = loaded
 servers = data.setdefault("mcpServers", {})
 servers["brocode"] = {
     "type": "stdio",
     "command": "python3",
     "args": [mcp_script],
 }
-cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+fd, tmp = tempfile.mkstemp(prefix=".claude_", suffix=".tmp", dir=str(cfg_path.parent))
+try:
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=2) + "\n")
+    os.replace(tmp, cfg_path)
+except Exception:
+    try:
+        os.unlink(tmp)
+    except OSError:
+        pass
+    raise
 PY
     echo "[claude] Registered user-scoped MCP server 'brocode' -> ${HOME}/.claude.json"
   fi

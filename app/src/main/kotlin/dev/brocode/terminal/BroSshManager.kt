@@ -26,6 +26,9 @@ object BroSshManager {
     @Volatile
     private var sshdProcess: Process? = null
 
+    @Volatile
+    private var appCtxRef: Context? = null
+
     private val _running = MutableStateFlow(false)
     val running: StateFlow<Boolean> = _running
 
@@ -52,6 +55,7 @@ object BroSshManager {
 
     fun init(context: Context) {
         val appCtx = context.applicationContext
+        appCtxRef = appCtx
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         _mirrorToTabs.value = prefs.getBoolean(KEY_SSH_MIRROR, true)
         ensurePassword(appCtx)
@@ -215,7 +219,8 @@ object BroSshManager {
                     HostKey /home/bro/.ssh/brocu_host_ed25519_key
                     PidFile /home/bro/.ssh/sshd.pid
                     PasswordAuthentication yes
-                    PubkeyAuthentication no
+                    PubkeyAuthentication yes
+                    AuthorizedKeysFile /home/bro/.ssh/authorized_keys
                     PermitRootLogin no
                     AllowUsers bro
                     UsePAM no
@@ -367,6 +372,18 @@ object BroSshManager {
             sshdProcess?.destroyForcibly()
         } catch (_: Throwable) {}
         sshdProcess = null
+        val ctx = appCtxRef
+        if (ctx != null && TerminalHub.isReady.value) {
+            Thread {
+                try {
+                    TerminalHub.getManager(ctx).execCommand(
+                        command = "pkill -x sshd 2>/dev/null || true; rm -f /home/bro/.ssh/sshd.pid",
+                        timeoutSec = 5L,
+                        user = "root"
+                    )
+                } catch (_: Throwable) {}
+            }.apply { isDaemon = true; start() }
+        }
         _running.value = false
         _statusMessage.value = "Stopped"
     }
@@ -437,6 +454,7 @@ object BroSshManager {
         }
     }
 
+    @Synchronized
     internal fun installMirrorHelpers(mgr: UbuntuContainerManager) {
         val binDir = File(mgr.rootfsDir, "usr/local/bin")
         binDir.mkdirs()
@@ -451,6 +469,7 @@ object BroSshManager {
             import select
             import signal
             import socket
+            import struct
             import sys
             import termios
             import threading
@@ -499,7 +518,7 @@ object BroSshManager {
                         f"{BRIDGE}/api/ssh/session-open",
                         data=payload,
                         method="POST",
-                        headers={"Content-Type": "application/json"},
+                        headers={"Content-Type": "application/json", "X-BroCode-Client": "cli"},
                     )
                     urllib.request.urlopen(req, timeout=3.0).read()
                 except Exception:
@@ -512,12 +531,40 @@ object BroSshManager {
                 srv.close()
                 os.execv("/bin/bash", ["/bin/bash", "-l"])
 
-            def sync_winsz(_signum=None, _frame=None):
+            mirror_winsz = None
+
+            def get_pc_winsz():
                 try:
                     ws = fcntl.ioctl(0, termios.TIOCGWINSZ, b"\x00" * 8)
+                    r, c, _, _ = struct.unpack("HHHH", ws)
+                    if r > 0 and c > 0:
+                        return (r, c)
+                except Exception:
+                    pass
+                return (24, 80)
+
+            def sync_winsz(_signum=None, _frame=None):
+                try:
+                    pc_r, pc_c = get_pc_winsz()
+                    if mirror_sock is not None and mirror_winsz is not None:
+                        mr, mc = mirror_winsz
+                        eff_r = max(10, min(pc_r, mr))
+                        eff_c = max(40, min(pc_c, mc))
+                    else:
+                        eff_r, eff_c = pc_r, pc_c
+                    ws = struct.pack("HHHH", eff_r, eff_c, 0, 0)
                     fcntl.ioctl(master_fd, termios.TIOCSWINSZ, ws)
                 except Exception:
                     pass
+
+            mirror_sock = None
+            pending_sock = None
+            auth_buf = b""
+            mirror_in_buf = bytearray()
+            mirror_out_buf = bytearray()
+            backlog = bytearray()
+            MAX_BACKLOG = 65536
+            MAX_OUT_BUF = 262144
 
             sync_winsz()
             signal.signal(signal.SIGWINCH, sync_winsz)
@@ -529,48 +576,106 @@ object BroSshManager {
             except Exception:
                 old_tty = None
 
-            mirror_sock = None
-            authed = False
-            auth_buf = b""
-            backlog = bytearray()
-            MAX_BACKLOG = 65536
-
             def write_all(fd, data):
                 view = memoryview(data)
                 while view:
-                    n = os.write(fd, view)
-                    if n <= 0:
-                        break
-                    view = view[n:]
+                    try:
+                        n = os.write(fd, view)
+                        if n <= 0:
+                            break
+                        view = view[n:]
+                    except InterruptedError:
+                        continue
+
+            def drop_pending():
+                global pending_sock, auth_buf
+                if pending_sock is not None:
+                    try:
+                        pending_sock.close()
+                    except Exception:
+                        pass
+                pending_sock = None
+                auth_buf = b""
 
             def drop_mirror():
-                global mirror_sock, authed, auth_buf
+                global mirror_sock, mirror_winsz
                 if mirror_sock is not None:
                     try:
                         mirror_sock.close()
                     except Exception:
                         pass
                 mirror_sock = None
-                authed = False
-                auth_buf = b""
+                mirror_winsz = None
+                mirror_in_buf.clear()
+                mirror_out_buf.clear()
+                # Restore full PC terminal dimensions when phone tab closes
+                sync_winsz()
+
+            def enqueue_mirror(chunk):
+                if mirror_sock is None or not chunk:
+                    return
+                if len(mirror_out_buf) + len(chunk) > MAX_OUT_BUF:
+                    # Drop oldest buffered bytes only if phone tab completely stalls
+                    overflow = (len(mirror_out_buf) + len(chunk)) - MAX_OUT_BUF
+                    del mirror_out_buf[:overflow]
+                mirror_out_buf.extend(chunk)
+
+            def process_mirror_frames():
+                global mirror_winsz
+                while len(mirror_in_buf) >= 5:
+                    kind, length = struct.unpack("!BI", mirror_in_buf[:5])
+                    if length > 65536:
+                        drop_mirror()
+                        return True
+                    if len(mirror_in_buf) < 5 + length:
+                        break
+                    payload = bytes(mirror_in_buf[5 : 5 + length])
+                    del mirror_in_buf[: 5 + length]
+                    if kind == 1 and payload:
+                        try:
+                            write_all(master_fd, payload)
+                        except OSError:
+                            return False
+                    elif kind == 2 and len(payload) == 4:
+                        mr, mc = struct.unpack("!HH", payload)
+                        if mr > 0 and mc > 0:
+                            mirror_winsz = (mr, mc)
+                            sync_winsz()
+                return True
 
             try:
                 while True:
                     watch = [0, master_fd, srv]
+                    wwatch = []
                     if mirror_sock is not None:
                         watch.append(mirror_sock)
+                        if mirror_out_buf:
+                            wwatch.append(mirror_sock)
+                    if pending_sock is not None:
+                        watch.append(pending_sock)
                     try:
-                        rlist, _, _ = select.select(watch, [], [], 0.5)
+                        rlist, wlist, _ = select.select(watch, wwatch, [], 0.5)
                     except InterruptedError:
                         continue
+
+                    if mirror_sock is not None and mirror_sock in wlist and mirror_out_buf:
+                        try:
+                            sent = mirror_sock.send(mirror_out_buf[:16384])
+                            if sent > 0:
+                                del mirror_out_buf[:sent]
+                        except BlockingIOError:
+                            pass
+                        except OSError:
+                            drop_mirror()
 
                     if srv in rlist:
                         try:
                             conn, _ = srv.accept()
                             conn.setblocking(False)
-                            drop_mirror()
-                            mirror_sock = conn
-                            authed = False
+                            conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                            # Keep active authenticated mirror alive until the new peer authenticates
+                            drop_pending()
+                            pending_sock = conn
                             auth_buf = b""
                         except OSError:
                             pass
@@ -586,16 +691,14 @@ object BroSshManager {
                             write_all(1, data)
                         except OSError:
                             break
-                        if mirror_sock is not None and authed:
+                        if mirror_sock is not None:
+                            enqueue_mirror(data)
                             try:
-                                mirror_sock.settimeout(0.15)
-                                mirror_sock.sendall(data)
-                                mirror_sock.setblocking(False)
-                            except socket.timeout:
-                                try:
-                                    mirror_sock.setblocking(False)
-                                except Exception:
-                                    pass
+                                sent = mirror_sock.send(mirror_out_buf[:16384])
+                                if sent > 0:
+                                    del mirror_out_buf[:sent]
+                            except BlockingIOError:
+                                pass
                             except OSError:
                                 drop_mirror()
                         else:
@@ -615,11 +718,49 @@ object BroSshManager {
                         except OSError:
                             break
 
+                    if pending_sock is not None and pending_sock in rlist:
+                        try:
+                            data = pending_sock.recv(4096)
+                        except BlockingIOError:
+                            data = None
+                        except OSError:
+                            drop_pending()
+                            data = None
+                        if data is not None:
+                            if len(data) == 0:
+                                drop_pending()
+                            else:
+                                auth_buf += data
+                                if b"\n" in auth_buf:
+                                    line, rest = auth_buf.split(b"\n", 1)
+                                    parts = line.decode("utf-8", "replace").strip().split()
+                                    if len(parts) >= 2 and parts[0] == "AUTH" and parts[1] == token:
+                                        drop_mirror()
+                                        mirror_sock = pending_sock
+                                        pending_sock = None
+                                        auth_buf = b""
+                                        if len(parts) >= 4 and parts[2].isdigit() and parts[3].isdigit():
+                                            mirror_winsz = (int(parts[2]), int(parts[3]))
+                                            sync_winsz()
+                                        if backlog:
+                                            enqueue_mirror(bytes(backlog))
+                                            backlog.clear()
+                                        if rest:
+                                            mirror_in_buf.extend(rest)
+                                            if not process_mirror_frames():
+                                                break
+                                        # Do not re-read promoted socket in the same select() cycle
+                                        continue
+                                    else:
+                                        drop_pending()
+                                elif len(auth_buf) > 256:
+                                    drop_pending()
+
                     if mirror_sock is not None and mirror_sock in rlist:
                         try:
                             data = mirror_sock.recv(4096)
                         except BlockingIOError:
-                            data = b""
+                            data = None
                         except OSError:
                             drop_mirror()
                             data = None
@@ -629,39 +770,16 @@ object BroSshManager {
                             # Tablet closed SSH tab; keep PC SSH alive!
                             drop_mirror()
                             continue
-                        if not authed:
-                            auth_buf += data
-                            if b"\n" in auth_buf:
-                                line, rest = auth_buf.split(b"\n", 1)
-                                if line.decode("utf-8", "replace").strip() == f"AUTH {token}":
-                                    authed = True
-                                    auth_buf = b""
-                                    try:
-                                        if backlog:
-                                            mirror_sock.sendall(bytes(backlog))
-                                            backlog.clear()
-                                    except OSError:
-                                        drop_mirror()
-                                    if rest:
-                                        try:
-                                            write_all(master_fd, rest)
-                                        except OSError:
-                                            break
-                                else:
-                                    drop_mirror()
-                            elif len(auth_buf) > 256:
-                                drop_mirror()
-                        else:
-                            try:
-                                write_all(master_fd, data)
-                            except OSError:
-                                break
+                        mirror_in_buf.extend(data)
+                        if not process_mirror_frames():
+                            break
             finally:
                 if old_tty is not None:
                     try:
                         termios.tcsetattr(0, termios.TCSADRAIN, old_tty)
                     except Exception:
                         pass
+                drop_pending()
                 drop_mirror()
                 try:
                     srv.close()
@@ -683,9 +801,13 @@ object BroSshManager {
 
         val attachScript = """
             #!/usr/bin/env python3
+            import fcntl
             import os
+            import re
             import select
+            import signal
             import socket
+            import struct
             import sys
             import termios
             import time
@@ -699,14 +821,52 @@ object BroSshManager {
             token = sys.argv[2]
             peer = sys.argv[3] if len(sys.argv) > 3 else "PC"
 
-            os.write(1, f"\033[36m[SSH live two-way session · {peer}]\033[0m\r\n".encode())
+            # Strip automatic terminal query replies (DSR/CPR ^[[29;3R, DA1/DA2, Kitty kbd, DECRQM, OSC colors)
+            # so only the primary PC terminal answers queries without leaking garbage into the shell/TUI.
+            _TERM_REPLY_RE = re.compile(
+                rb"\x1b\[\d+;\d+R"
+                rb"|\x1b\[[?>=][\d;]*c"
+                rb"|\x1b\[\?[\d;]*u"
+                rb"|\x1b\[\?[\d;]*\${'$'}y"
+                rb"|\x1b\](?:10|11|12);[^\x07\x1b]*(?:\x07|\x1b\\)"
+            )
 
+            def get_winsz():
+                try:
+                    ws = fcntl.ioctl(0, termios.TIOCGWINSZ, b"\x00" * 8)
+                    r, c, _, _ = struct.unpack("HHHH", ws)
+                    if r > 0 and c > 0:
+                        return (r, c)
+                except Exception:
+                    pass
+                return (24, 80)
+
+            def write_all(fd, data):
+                view = memoryview(data)
+                while view:
+                    try:
+                        n = os.write(fd, view)
+                        if n <= 0:
+                            break
+                        view = view[n:]
+                    except InterruptedError:
+                        continue
+
+            def send_frame(sock_obj, kind, payload):
+                frame = struct.pack("!BI", kind, len(payload)) + payload
+                sock_obj.settimeout(1.0)
+                sock_obj.sendall(frame)
+                sock_obj.setblocking(False)
+
+            write_all(1, f"\033[36m[SSH live two-way session · {peer}]\033[0m\r\n".encode())
+
+            r0, c0 = get_winsz()
             sock = None
             for _ in range(30):
                 try:
                     s = socket.create_connection(("127.0.0.1", port), timeout=1.0)
                     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                    s.sendall(f"AUTH {token}\n".encode("ascii"))
+                    s.sendall(f"AUTH {token} {r0} {c0}\n".encode("ascii"))
                     s.setblocking(False)
                     sock = s
                     break
@@ -714,9 +874,14 @@ object BroSshManager {
                     time.sleep(0.1)
 
             if sock is None:
-                os.write(1, f"\r\n\033[33m[Could not attach to SSH session ({peer}) — tap × to close]\033[0m\r\n".encode())
+                write_all(1, f"\r\n\033[33m[Could not attach to SSH session ({peer}) — tap × to close]\033[0m\r\n".encode())
                 while True:
                     time.sleep(3600)
+
+            winsz_dirty = [False]
+            def on_winch(_signum=None, _frame=None):
+                winsz_dirty[0] = True
+            signal.signal(signal.SIGWINCH, on_winch)
 
             old_tty = None
             try:
@@ -727,20 +892,27 @@ object BroSshManager {
 
             try:
                 while True:
+                    if winsz_dirty[0]:
+                        winsz_dirty[0] = False
+                        nr, nc = get_winsz()
+                        try:
+                            send_frame(sock, 2, struct.pack("!HH", nr, nc))
+                        except OSError:
+                            break
                     try:
-                        rlist, _, _ = select.select([0, sock], [], [])
+                        rlist, _, _ = select.select([0, sock], [], [], 0.2)
                     except InterruptedError:
                         continue
                     if sock in rlist:
                         try:
-                            data = sock.recv(4096)
+                            data = sock.recv(16384)
                         except BlockingIOError:
                             continue
                         except OSError:
                             break
                         if not data:
                             break
-                        os.write(1, data)
+                        write_all(1, data)
                     if 0 in rlist:
                         try:
                             data = os.read(0, 4096)
@@ -748,8 +920,11 @@ object BroSshManager {
                             break
                         if not data:
                             break
+                        filtered = _TERM_REPLY_RE.sub(b"", data)
+                        if not filtered:
+                            continue
                         try:
-                            sock.sendall(data)
+                            send_frame(sock, 1, filtered)
                         except OSError:
                             break
             finally:
@@ -763,7 +938,7 @@ object BroSshManager {
                 except Exception:
                     pass
 
-            os.write(1, f"\r\n\033[33m[SSH session ({peer}) ended — tap × to close tab]\033[0m\r\n".encode())
+            write_all(1, f"\r\n\033[33m[SSH session ({peer}) ended — tap × to close tab]\033[0m\r\n".encode())
             while True:
                 time.sleep(3600)
         """.trimIndent() + "\n"

@@ -52,8 +52,18 @@ def cmd_use(args: argparse.Namespace) -> int:
     return 0
 
 
+def _clean_remainder_cmd(tokens: list[str]) -> str:
+    cleaned = list(tokens)
+    if cleaned and cleaned[0] == "--":
+        cleaned = cleaned[1:]
+    return " ".join(cleaned).strip()
+
+
 def cmd_exec(args: argparse.Namespace) -> int:
-    command = " ".join(args.command)
+    command = _clean_remainder_cmd(args.command)
+    if not command:
+        print("Usage: brocode exec [-d <device>] [--boost] [--cwd <dir>] -- <command>", file=sys.stderr)
+        return 2
     res = core.exec_on_device(
         cmd=command,
         device=args.device,
@@ -66,11 +76,16 @@ def cmd_exec(args: argparse.Namespace) -> int:
         sys.stdout.write(res["stdout"])
     if res.get("stderr"):
         sys.stderr.write(res["stderr"])
-    return int(res.get("exitCode", 0))
+    elif not res.get("ok", True) and res.get("error"):
+        print(f"brocode exec error: {res['error']}", file=sys.stderr)
+    return int(res.get("exitCode", 0 if res.get("ok", False) else 1))
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    command = " ".join(args.command)
+    command = _clean_remainder_cmd(args.command)
+    if not command:
+        print("Usage: brocode run [--dir <dir>] [--pull <artifact>] -- <build command>", file=sys.stderr)
+        return 2
     res = core.sync_and_build(
         local_dir=args.dir,
         build_cmd=command,
@@ -90,9 +105,11 @@ def cmd_run(args: argparse.Namespace) -> int:
         sys.stdout.write(res["stdout"])
     if res.get("stderr"):
         sys.stderr.write(res["stderr"])
+    elif not res.get("ok", True) and res.get("error"):
+        print(f"brocode run error: {res['error']}", file=sys.stderr)
     for p in res.get("pulledArtifacts", []):
         print(f"[brocode] pulled {p['remotePath']} -> {p['localPath']}", file=sys.stderr)
-    return int(res.get("exitCode", 0))
+    return int(res.get("exitCode", 0 if res.get("ok", False) else 1))
 
 
 def cmd_push(args: argparse.Namespace) -> int:
@@ -117,16 +134,24 @@ def cmd_hardware(args: argparse.Namespace) -> int:
 
 
 def cmd_shell(args: argparse.Namespace) -> int:
-    import select
     import shutil
-    import termios
-    import tty
 
     dev = core.resolve_device(args.device)
-    if args.command and args.tab:
-        core.open_in_android_tab(" ".join(args.command), device=dev["serial"])
+    tab_cmd = _clean_remainder_cmd(args.command)
+    if tab_cmd and args.tab:
+        core.open_in_android_tab(tab_cmd, device=dev["serial"])
         print(f"Opened live terminal tab on {dev['alias']} ({dev['deviceModel']}).")
         return 0
+
+    if os.name == "nt":
+        raise RuntimeError(
+            "Interactive raw PTY 'brocode shell' requires a POSIX terminal (Linux/macOS/WSL). "
+            "On Windows, use 'brocode exec', 'brocode shell --tab -- <cmd>', or the MCP brocode_session_* tools."
+        )
+
+    import select
+    import termios
+    import tty
 
     tsize = shutil.get_terminal_size((120, 36))
     sess = core.PersistentPtySession(
@@ -136,15 +161,11 @@ def cmd_shell(args: argparse.Namespace) -> int:
         rows=tsize.lines,
         mirror_tab=bool(args.tab),
     )
-    sock = sess._sock
-    if sock is None:
-        return 1
 
-    # Stop background reader thread isn't needed if we drain via session directly;
-    # instead stream cleanly from session buffer + stdin in raw mode.
     stdin_fd = sys.stdin.fileno()
     is_tty = sys.stdin.isatty()
     old_tty = termios.tcgetattr(stdin_fd) if is_tty else None
+    stdin_eof = False
     try:
         if is_tty:
             tty.setraw(stdin_fd)
@@ -152,12 +173,20 @@ def cmd_shell(args: argparse.Namespace) -> int:
             delta = sess.read(mode="delta", wait_ms=0, raw_ansi=True)
             if delta["output"]:
                 os.write(sys.stdout.fileno(), delta["output"].encode("utf-8", errors="replace"))
+            if stdin_eof:
+                delta2 = sess.read(mode="delta", wait_ms=300, idle_ms=150, raw_ansi=True)
+                if delta2["output"]:
+                    os.write(sys.stdout.fileno(), delta2["output"].encode("utf-8", errors="replace"))
+                else:
+                    break
+                continue
             rlist, _, _ = select.select([stdin_fd], [], [], 0.03)
             if stdin_fd in rlist:
                 inp = os.read(stdin_fd, 4096)
                 if not inp:
-                    break
-                sock.sendall(inp)
+                    stdin_eof = True
+                    continue
+                sess.send_raw(inp)
         # Flush any trailing output on clean exit
         final_delta = sess.read(mode="delta", wait_ms=0, raw_ansi=True)
         if final_delta["output"]:
@@ -221,7 +250,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_hw.add_argument("-d", "--device", default=None)
     p_hw.set_defaults(func=cmd_hardware)
 
-    p_sh = sub.add_parser("shell", help="Open SSH shell or visible Android terminal tab")
+    p_sh = sub.add_parser("shell", help="Open interactive Ubuntu PTY shell or visible Android terminal tab")
     p_sh.add_argument("-d", "--device", default=None)
     p_sh.add_argument("--tab", action="store_true", help="Open directly in a visible Android BroCU tab")
     p_sh.add_argument("command", nargs=argparse.REMAINDER)

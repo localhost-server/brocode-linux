@@ -155,7 +155,6 @@ internal fun RestoreConfirmDialog(
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.popupBg,
@@ -171,16 +170,7 @@ internal fun RestoreConfirmDialog(
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
-                scope.launch {
-                    val res = withContext(Dispatchers.IO) {
-                        TerminalHub.getManager(context).restoreLatestFromDownloads()
-                    }
-                    val msg = res.fold(
-                        onSuccess = { "Restored from $it" },
-                        onFailure = { "Restore failed: ${it.message}" }
-                    )
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                }
+                TerminalHub.runRestoreLatestFromDownloads(context)
             }) {
                 Text("Restore", color = colors.uiText)
             }

@@ -49,12 +49,18 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.Locale
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 class BroCodeLinuxService : Service() {
     companion object {
@@ -124,7 +130,13 @@ class BroCodeLinuxService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var serverSocket: ServerSocket? = null
     private var ttsEngine: TextToSpeech? = null
-    private val workerPool = Executors.newCachedThreadPool()
+    private val workerPool = ThreadPoolExecutor(
+        4,
+        48,
+        60L,
+        TimeUnit.SECONDS,
+        LinkedBlockingQueue(64)
+    ).apply { allowCoreThreadTimeOut(true) }
 
     @Volatile
     private var running = false
@@ -199,14 +211,6 @@ class BroCodeLinuxService : Service() {
         promoteToForeground()
         TerminalHub.startBootstrapIfNeeded(this)
         startBridgeServer()
-
-        val inlineCmd = intent.getStringExtra("exec_in_tab")
-        if (!inlineCmd.isNullOrBlank()) {
-            workerPool.execute {
-                waitForContainerReady(45_000L)
-                TerminalHub.sendToActiveSession(inlineCmd.trimEnd() + "\n")
-            }
-        }
         return START_NOT_STICKY
     }
 
@@ -216,6 +220,11 @@ class BroCodeLinuxService : Service() {
         running = false
         BroSshManager.stopImmediate()
         BroWirelessAdbManager.stopDiscovery(keepIfPairing = false)
+        try {
+            ttsEngine?.stop()
+            ttsEngine?.shutdown()
+        } catch (_: Exception) {}
+        ttsEngine = null
         try {
             serverSocket?.close()
         } catch (_: Exception) {}
@@ -360,19 +369,27 @@ class BroCodeLinuxService : Service() {
             try {
                 val srv = ServerSocket()
                 srv.reuseAddress = true
-                srv.bind(InetSocketAddress("0.0.0.0", BRIDGE_PORT))
+                // Bind strictly to loopback (accessible locally from PRoot and from PC via `adb forward`)
+                srv.bind(InetSocketAddress("127.0.0.1", BRIDGE_PORT))
                 serverSocket = srv
-                Log.i(TAG, "BroCU bridge listening on 0.0.0.0:$BRIDGE_PORT")
+                Log.i(TAG, "BroCU bridge listening on 127.0.0.1:$BRIDGE_PORT")
 
                 while (running && !srv.isClosed) {
                     val client = srv.accept()
-                    workerPool.execute {
-                        try {
-                            handleClient(client)
-                        } catch (t: Throwable) {
-                            // Never allow a dropped client / Broken pipe to crash the Android app process
-                            Log.w(TAG, "Client connection closed: ${t.message}")
+                    try {
+                        workerPool.execute {
+                            try {
+                                handleClient(client)
+                            } catch (t: Throwable) {
+                                // Never allow a dropped client / Broken pipe to crash the Android app process
+                                Log.w(TAG, "Client connection closed: ${t.message}")
+                            }
                         }
+                    } catch (_: RejectedExecutionException) {
+                        try {
+                            sendJson(client.getOutputStream(), 503, JSONObject().put("ok", false).put("error", "Bridge busy"))
+                        } catch (_: Exception) {}
+                        try { client.close() } catch (_: Exception) {}
                     }
                 }
             } catch (e: Exception) {
@@ -393,9 +410,21 @@ class BroCodeLinuxService : Service() {
         return TerminalHub.isReady.value
     }
 
+    private fun isAllowedLoopbackHost(hostHeader: String): Boolean {
+        if (hostHeader.isBlank()) return true
+        val h = hostHeader.trim().lowercase(Locale.US)
+        return h == "127.0.0.1" ||
+            h.startsWith("127.0.0.1:") ||
+            h == "localhost" ||
+            h.startsWith("localhost:") ||
+            h == "[::1]" ||
+            h.startsWith("[::1]:")
+    }
+
     private fun handleClient(socket: Socket) {
         socket.use { sock ->
-            sock.soTimeout = 650_000
+            // Tight header read timeout to prevent Slowloris worker exhaustion
+            sock.soTimeout = 10_000
             val input = BufferedInputStream(sock.getInputStream())
             val out = sock.getOutputStream()
 
@@ -404,6 +433,7 @@ class BroCodeLinuxService : Service() {
             var prev2 = -1
             var prev1 = -1
             var cur: Int
+            var headerTooLarge = false
             while (input.read().also { cur = it } != -1) {
                 headerBytes.write(cur)
                 if (prev3 == '\r'.code && prev2 == '\n'.code && prev1 == '\r'.code && cur == '\n'.code) {
@@ -412,7 +442,14 @@ class BroCodeLinuxService : Service() {
                 prev3 = prev2
                 prev2 = prev1
                 prev1 = cur
-                if (headerBytes.size() > 32_768) break
+                if (headerBytes.size() > 32_768) {
+                    headerTooLarge = true
+                    break
+                }
+            }
+            if (headerTooLarge) {
+                sendJson(out, 431, JSONObject().put("ok", false).put("error", "Request header fields too large"))
+                return
             }
 
             val rawHeaders = headerBytes.toString("UTF-8")
@@ -421,27 +458,57 @@ class BroCodeLinuxService : Service() {
             val requestLine = lines.firstOrNull()?.split(" ") ?: return
             if (requestLine.size < 2) return
 
-            val method = requestLine[0].uppercase()
+            val method = requestLine[0].uppercase(Locale.US)
             val rawTarget = requestLine[1]
             val path = rawTarget.substringBefore("?")
 
             var contentLength = -1L
+            var hostHeader = ""
+            var originHeader: String? = null
+            var secFetchHeader: String? = null
+            var contentTypeHeader = ""
+            var clientHeader: String? = null
+            var transferEncoding = ""
             for (line in lines.drop(1)) {
                 if (line.isEmpty()) break
                 val idx = line.indexOf(':')
                 if (idx > 0) {
-                    val key = line.substring(0, idx).trim().lowercase()
+                    val key = line.substring(0, idx).trim().lowercase(Locale.US)
                     val value = line.substring(idx + 1).trim()
-                    if (key == "content-length") {
-                        contentLength = value.toLongOrNull() ?: -1L
+                    when (key) {
+                        "content-length" -> contentLength = value.toLongOrNull() ?: -1L
+                        "host" -> hostHeader = value
+                        "origin" -> originHeader = value
+                        "sec-fetch-site", "sec-fetch-mode" -> secFetchHeader = value
+                        "content-type" -> contentTypeHeader = value.lowercase(Locale.US)
+                        "x-brocode-client" -> clientHeader = value
+                        "transfer-encoding" -> transferEncoding = value.lowercase(Locale.US)
                     }
                 }
             }
 
-            if (path.startsWith("/api/") && sock.inetAddress?.isLoopbackAddress != true) {
+            // Enforce loopback + anti-CSRF / anti-DNS-rebinding guard for all routes
+            if (sock.inetAddress?.isLoopbackAddress != true) {
                 sendJson(out, 403, JSONObject().put("ok", false).put("error", "Loopback only"))
                 return
             }
+            if (method == "OPTIONS" || originHeader != null || secFetchHeader != null || !isAllowedLoopbackHost(hostHeader)) {
+                sendJson(out, 403, JSONObject().put("ok", false).put("error", "Cross-origin or non-loopback request rejected"))
+                return
+            }
+            // Reject browser-simple POST content types unless explicitly sent by a native BroCode client
+            if (method == "POST" && clientHeader.isNullOrBlank()) {
+                val allowedNonSimple = contentTypeHeader.startsWith("application/json") ||
+                    contentTypeHeader.startsWith("application/octet-stream") ||
+                    contentTypeHeader.startsWith("audio/") ||
+                    contentTypeHeader.isBlank()
+                if (!allowedNonSimple) {
+                    sendJson(out, 403, JSONObject().put("ok", false).put("error", "Unsupported Content-Type for local bridge"))
+                    return
+                }
+            }
+
+            sock.soTimeout = 650_000
 
             // Streaming audio & sensor endpoints bypass full-body buffering
             if (method == "GET" && path == "/api/audio/record") {
@@ -449,15 +516,29 @@ class BroCodeLinuxService : Service() {
                 return
             }
             if (method == "POST" && path == "/api/audio/play") {
+                if (contentLength == 0L) {
+                    sendJson(out, 400, JSONObject().put("ok", false).put("error", "Empty audio stream"))
+                    return
+                }
                 handleApiAudioPlay(sock, rawTarget, input, contentLength, out)
                 return
             }
             if (method == "GET" && path == "/api/sensors/stream") {
-                handleApiSensorsStream(sock, rawTarget, out)
+                handleApiSensorsStream(sock, rawTarget, input, out)
                 return
             }
 
-            val clampedLen = if (contentLength > 0) contentLength.coerceIn(0L, 8L * 1024L * 1024L).toInt() else 0
+            if (transferEncoding.contains("chunked")) {
+                sendJson(out, 501, JSONObject().put("ok", false).put("error", "Chunked transfer encoding not supported on this endpoint"))
+                return
+            }
+            val maxBodyBytes = 8L * 1024L * 1024L
+            if (contentLength > maxBodyBytes) {
+                sendJson(out, 413, JSONObject().put("ok", false).put("error", "Request body exceeds 8 MB limit"))
+                return
+            }
+
+            val clampedLen = if (contentLength > 0) contentLength.toInt() else 0
             val bodyBuf = ByteArray(clampedLen)
             var readTotal = 0
             while (readTotal < bodyBuf.size) {
@@ -473,6 +554,7 @@ class BroCodeLinuxService : Service() {
                     method == "GET" && path == "/shell" -> handleInteractivePtyShell(sock, rawTarget, input, out)
                     method == "POST" && path == "/exec" -> handleExec(bodyStr, out)
                     method == "POST" && path == "/terminal-input" -> handleTerminalInput(bodyStr, out)
+                    method == "POST" && path == "/terminal-open-tab" -> handleTerminalOpenTab(bodyStr, out)
                     method == "GET" && path == "/terminal-screen" -> handleTerminalScreen(out)
                     method == "GET" && path == "/logs" -> handleLogs(out)
 
@@ -563,7 +645,7 @@ class BroCodeLinuxService : Service() {
             .put("cpus", Runtime.getRuntime().availableProcessors())
             .put("totalMemMb", memInfo.totalMem / (1024 * 1024))
             .put("availMemMb", memInfo.availMem / (1024 * 1024))
-            .put("freeDiskGb", String.format("%.1f", freeDiskGb).toDouble())
+            .put("freeDiskGb", String.format(Locale.US, "%.1f", freeDiskGb).toDouble())
             .put("storageGranted", mgr.hasAllFilesStorageAccess())
             .put("storageLinked", mgr.isStorageLinked())
             .put("lanIp", getLanIpv4())
@@ -741,12 +823,22 @@ class BroCodeLinuxService : Service() {
             cols
         )
         val childPid = pidOut[0]
+        if (ptmFd < 0 || childPid <= 0) {
+            sendJson(sockOut, 500, JSONObject().put("ok", false).put("error", "Failed to allocate PTY process"))
+            return
+        }
         sock.soTimeout = 0
         sock.tcpNoDelay = true
         sockOut.write("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n".toByteArray())
         sockOut.flush()
 
         val pfd = ParcelFileDescriptor.adoptFd(ptmFd)
+        val pfdClosed = AtomicBoolean(false)
+        fun closePfdOnce() {
+            if (pfdClosed.compareAndSet(false, true)) {
+                try { pfd.close() } catch (_: Exception) {}
+            }
+        }
         try {
             val ptyIn = FileInputStream(pfd.fileDescriptor)
             val ptyOut = FileOutputStream(pfd.fileDescriptor)
@@ -761,7 +853,9 @@ class BroCodeLinuxService : Service() {
                     }
                 } catch (_: Exception) {
                 } finally {
-                    try { pfd.close() } catch (_: Exception) {}
+                    // Client disconnected: terminate child PTY cleanly so PRoot processes don't linger
+                    try { android.os.Process.sendSignal(childPid, 15) } catch (_: Exception) {}
+                    closePfdOnce()
                 }
             }
             val fromPty = Thread {
@@ -780,13 +874,40 @@ class BroCodeLinuxService : Service() {
             toPty.start()
             fromPty.start()
             PtyBridge.waitForPid(childPid)
-            try { pfd.close() } catch (_: Exception) {}
+            closePfdOnce()
             try { sock.close() } catch (_: Exception) {}
             toPty.join(1000)
             fromPty.join(1000)
         } finally {
-            try { pfd.close() } catch (_: Exception) {}
+            try { android.os.Process.sendSignal(childPid, 9) } catch (_: Exception) {}
+            closePfdOnce()
         }
+    }
+
+    private fun handleTerminalOpenTab(bodyStr: String, out: OutputStream) {
+        val cmd = if (bodyStr.trimStart().startsWith("{")) {
+            JSONObject(bodyStr).optString("cmd", "")
+        } else {
+            bodyStr.trim()
+        }
+        if (cmd.isBlank()) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Missing 'cmd'"))
+            return
+        }
+        if (!waitForContainerReady(60_000L)) {
+            sendJson(out, 503, JSONObject().put("ok", false).put("error", "Container not ready"))
+            return
+        }
+        TerminalHub.openTabAndRun(cmd)
+        mainHandler.post {
+            try {
+                val launch = Intent(this, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                startActivity(launch)
+            } catch (_: Exception) {}
+        }
+        sendJson(out, 200, JSONObject().put("ok", true).put("command", cmd))
     }
 
     private fun handleTerminalInput(bodyStr: String, out: OutputStream) {
@@ -863,6 +984,11 @@ class BroCodeLinuxService : Service() {
             sendJson(out, 400, JSONObject().put("ok", false).put("error", "Empty target"))
             return
         }
+        val scheme = Uri.parse(target).scheme?.lowercase(Locale.US)
+        if (scheme == null || scheme !in setOf("http", "https", "mailto", "tel", "geo")) {
+            sendJson(out, 400, JSONObject().put("ok", false).put("error", "Unsupported URI scheme: ${scheme ?: "none"}"))
+            return
+        }
         mainHandler.post {
             try {
                 TerminalHub.openUrlInBrowser(this, target)
@@ -874,18 +1000,18 @@ class BroCodeLinuxService : Service() {
     }
 
     private fun handleApiClipboardGet(out: OutputStream) {
-        var clipText = ""
+        val clipRef = AtomicReference("")
         val latch = CountDownLatch(1)
         mainHandler.post {
             try {
                 val cb = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                clipText = cb?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
+                clipRef.set(cb?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty())
             } finally {
                 latch.countDown()
             }
         }
         latch.await(2, TimeUnit.SECONDS)
-        sendPlainText(out, 200, clipText)
+        sendPlainText(out, 200, clipRef.get())
     }
 
     private fun handleApiClipboardSet(bodyStr: String, out: OutputStream) {
@@ -1507,7 +1633,7 @@ class BroCodeLinuxService : Service() {
         sendJson(out, 200, BroSensorBridge.readSensors(this, type, samples, delay, timeout))
     }
 
-    private fun handleApiSensorsStream(sock: Socket, rawTarget: String, out: OutputStream) {
+    private fun handleApiSensorsStream(sock: Socket, rawTarget: String, input: InputStream, out: OutputStream) {
         sock.soTimeout = 0
         sock.tcpNoDelay = true
         val params = parseQueryParams(rawTarget)
@@ -1515,7 +1641,7 @@ class BroCodeLinuxService : Service() {
         val delay = params["delay"]?.ifBlank { "ui" } ?: "ui"
         val samples = params["samples"]?.toIntOrNull() ?: 0
         val duration = params["duration"]?.toIntOrNull() ?: 30
-        BroSensorBridge.streamSensor(this, type, delay, samples, duration, out)
+        BroSensorBridge.streamSensor(this, type, delay, samples, duration, out, input)
     }
 
     private fun handleApiSensorRequestPermission(bodyStr: String, out: OutputStream) {

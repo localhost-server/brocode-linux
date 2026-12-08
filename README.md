@@ -30,7 +30,7 @@
 
 | Platform | Download | Details |
 | :--- | :--- | :--- |
-| **Android 8.0+ (`arm64-v8a`)** | [**Download `brocode-linux-0.1.0-arm64.apk`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk) | Standalone APK &bull; Bundled Ubuntu 24.04.5 LTS ARM64 rootfs, PRoot, BusyBox &amp; native Android audio bridge |
+| **Android 8.0+ (`arm64-v8a`)** | [**Download `brocode-linux-0.1.0-arm64.apk`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk) | Lightweight `~8.2 MB` standalone APK &bull; Bundles PRoot, BusyBox, Vulkan compute &amp; audio bridge; downloads SHA-256-verified Ubuntu 24.04.5 LTS ARM64 on first launch |
 | **PC Bridge Script (`Linux / macOS / WSL`)** | [**Download `brocu.sh`**](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) | Standalone bash/Python PC bridge &bull; USB/Wireless ADB auto-discovery (`5000–6000`), PTY shell, tab mirror, exec &amp; key-auth SSH |
 | **SHA-256 Checksums** | [**`SHA256SUMS.txt`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt) | Verify integrity of official release APK |
 
@@ -41,7 +41,7 @@
 ## Key Features
 
 - **Self-Contained Ubuntu 24.04.5 LTS (`arm64`) — Standalone APK, Zero Root:**
-  - Bundles Android 10–16 SELinux-compliant PRoot (`AOXP` with automatic 64KB-page compatibility fallback), static BusyBox, and the official Ubuntu 24.04.5 LTS ARM64 rootfs inside a single APK.
+  - Bundles Android 8–16+ SELinux-compliant PRoot (`AOXP` with automatic 64KB-page compatibility fallback) and static BusyBox inside a lightweight `~8.2 MB` APK, then automatically downloads and SHA-256-verifies Canonical's official Ubuntu 24.04.5 LTS ARM64 rootfs on first launch (cached in Android app cache for fast offline **Reset Container**).
   - Provisions a `sudo`-enabled `bro` user, standard `apt` / `pkg` package management, and `pip` out of the box.
 - **Native Android Audio Bridge for `/voice` & Linux Audio Tools:**
   - Bridges Android's `AudioRecord` (with hardware Acoustic Echo Cancellation & Noise Suppression) and low-latency `AudioTrack` directly into Ubuntu over loopback — no external PulseAudio daemon or companion apps needed.
@@ -156,7 +156,7 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
    - Copy the shown `ssh -p 8022 bro@<wifi-ip>` command and auto-generated password to connect from any PC on the same Wi-Fi (works with `ssh`, `scp`, and VS Code Remote-SSH; stops automatically when you exit BroCode Linux).
    - Keep **Stream SSH to Tabs** enabled to automatically open live two-way **`SSH1` / `SSH2`** tabs on your Android screen mirroring each interactive PC SSH session (or turn it OFF to run SSH quietly in the background).
 6. **Zero-USB Wireless ADB (Android 11+):**
-   - Open **⋮ → Wireless ADB** to pair once straight from BroCU's notification shade (no split-screen required, works even with Do Not Disturb on) and restart ADB onto a fixed TCP port (`5000–6000`, e.g. `5556` or `5558`) without ever plugging in a USB cable.
+   - Open **⋮ → Wireless ADB** to pair once straight from BroCU's notification shade (no split-screen required, works even with Do Not Disturb on) and restart ADB onto a fixed TCP port (default `5000`, customizable anywhere in `5000–6000` such as `5051`) without ever plugging in a USB cable.
    - Once active, you can turn Android's **Wireless debugging** back OFF and your fixed port stays open until reboot. Android remembers the pairing across toggles, Wi-Fi changes, and reboots — after a reboot, just toggle Wireless debugging ON and tap **Restart Port**.
 7. **Storage & Backups:**
    - `/sdcard` is isolated by default. Enable **⋮ → Storage (`/sdcard`)** (or run `bro-setup-storage`) to mount shared storage under `~/storage/*`.
@@ -179,7 +179,7 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   brocode devices                         # Auto-discover phones & tablets (USB/Wireless ADB or LAN)
   brocode shell --tab                     # Interactive Ubuntu PTY (--tab mirrors live on Android)
   brocode exec -d oneplus "bro-gpu info"  # Run a one-shot command on a specific device
-  brocode build . -- "GOOS=linux GOARCH=amd64 go build -o bin/app ." --pull bin/app
+  brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
   ```
 
 ### 3. From a PC via Standalone Bridge Script ([`brocu.sh`](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh))
@@ -201,7 +201,7 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-
 #### Command Reference (`brocu.sh`)
 | Command | Description |
 | :--- | :--- |
-| `./brocu.sh scan [--all]` | Auto-discover & connect Wireless ADB devices on Wi-Fi (mDNS + ports `5000–6000`; `--all` scans full range ignoring cache) |
+| `./brocu.sh scan` | Auto-discover & connect Wireless ADB devices on Wi-Fi (mDNS + ports `5000–6000`) |
 | `./brocu.sh devices` | List online ADB devices and show which ones have BroCode Linux installed |
 | `./brocu.sh shell [--tab]` | Attach an interactive Ubuntu PTY shell inside your PC terminal (`--tab` mirrors live into a visible Android tab) |
 | `./brocu.sh open` | Wake/launch the BroCode Linux app on Android and print bridge health status |
@@ -215,7 +215,7 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-
 #### Global Options & Environment Variables
 | Flag (before command) | Environment Variable | Purpose |
 | :--- | :--- | :--- |
-| `-s, --serial <serial>` | `BROCODE_ADB_SERIAL` | Target a specific ADB device serial (e.g. `192.168.1.50:5556`) |
+| `-s, --serial <serial>` | `BROCODE_ADB_SERIAL` | Target a specific ADB device serial (e.g. `192.168.1.50:5000`) |
 | `-p, --port <port>` | `BROCODE_BRIDGE_PORT` | Local forwarded bridge port (default: `14321`, auto-picks free port if busy) |
 | `--ports <start-end>` | `BROCODE_ADB_PORT_RANGE` | Wi-Fi LAN scan port range (default: `5000-6000`) |
 | *(env only)* | `BROCODE_NO_AUTO_SCAN=1` | Disable automatic LAN scan when no ADB device is connected |
@@ -224,7 +224,7 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-
 # Quick examples:
 ./brocu.sh scan                                         # Auto-discover & reconnect Wireless ADB over Wi-Fi
 ./brocu.sh shell --tab                                  # Interactive Ubuntu shell mirrored live on Android
-./brocu.sh -s 192.168.1.50:5556 exec "bro-gpu info"     # Target a specific device directly
+./brocu.sh -s 192.168.1.50:5000 exec "bro-gpu info"     # Target a specific device directly
 ./brocu.sh ssh-setup && ssh -p 8022 bro@127.0.0.1       # Passwordless key-auth SSH / SCP / VS Code Remote-SSH
 ```
 
@@ -241,7 +241,7 @@ cd brocode-linux
 ## Architecture Support
 
 - **Supported ABI:** **`arm64-v8a`** (64-bit ARM — virtually all Android 8.0+ phones & tablets).
-- **Why no 32-bit ARM (`armeabi-v7a`) APK:** Both the bundled Ubuntu 24.04.5 LTS ARM64 rootfs/PRoot runtime and Google Antigravity CLI (`agy`) require 64-bit (`arm64` / `amd64`) architectures.
+- **Why no 32-bit ARM (`armeabi-v7a`) APK:** Both the Ubuntu 24.04.5 LTS ARM64 rootfs/PRoot runtime and Google Antigravity CLI (`agy`) require 64-bit (`arm64` / `amd64`) architectures.
 
 ---
 
@@ -249,7 +249,7 @@ cd brocode-linux
 
 - **Android APK Signing Certificate (`SHA-256`):**
   ```text
-  54d03d1782584047efb8c633b14164d4a37a355133b0c396bc4c30b564abb4ed
+  ec28685571cf7f6eb124987f24ea270f8d142f9086ff0dddb065b5f67d384edd
   ```
 - Verify downloads against [`SHA256SUMS.txt`](https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt):
   ```bash
@@ -272,5 +272,5 @@ BroCode Linux is **100% free, open-source, and ad-free**. If it helps your mobil
 
 ## License & Third-Party Notices
 
-- Source code is licensed under the [Apache License 2.0](LICENSE).
-- Third-party open-source component attributions are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- BroCode Linux source code is licensed under the [Apache License 2.0](LICENSE). Distributed APKs also bundle third-party GPLv2/LGPLv3 open-source binaries (`PRoot`, `libtalloc`, `BusyBox`) — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), [PRIVACY.md](PRIVACY.md), and [SECURITY.md](SECURITY.md).
+- **Trademarks:** Ubuntu® is a registered trademark of Canonical Ltd. Google® and Antigravity are trademarks of Google LLC. BroCode Linux is an independent open-source project and is not affiliated with or endorsed by Canonical Ltd. or Google LLC.

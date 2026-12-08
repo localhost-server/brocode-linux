@@ -19,7 +19,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +42,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -193,6 +196,7 @@ internal fun UnlimitedColorPickerDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -377,14 +381,16 @@ internal fun UnlimitedColorPickerDialog(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
+                    val applyTextColor = if (currentColor.luminance() > 0.35f) Color.Black else Color.White
                     Text(
                         text = "Apply",
-                        color = Color.Black,
+                        color = applyTextColor,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(5.dp))
                             .background(currentColor)
+                            .border(1.dp, uiBorderColor.copy(alpha = 0.6f), RoundedCornerShape(5.dp))
                             .clickable { onApply(hsvToHex(hue, sat, value)) }
                             .padding(horizontal = 14.dp, vertical = 5.dp)
                     )

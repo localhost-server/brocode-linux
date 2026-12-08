@@ -113,7 +113,7 @@ object BroAgyPluginProvisioner {
               ```bash
               bro-sensor stream gyro --delay game -n 20
               ```
-              Each line contains `{"ts":..., "ns":..., "sensor":..., "alias":..., "values":[x,y,z], "accuracy":3, "unit":"rad/s"}`.
+              Each line contains `{"timestampNs":..., "sensor":..., "alias":..., "values":[x,y,z], "accuracy":3, "unit":"rad/s"}`.
             - **Python live consumer pattern:**
               ```python
               import json, subprocess
@@ -159,8 +159,11 @@ object BroAgyPluginProvisioner {
                     File(skillDir, "SKILL.md") to skillMd
                 )
                 for ((f, content) in files) {
-                    f.writeText(content)
+                    if (!f.isFile || runCatching { f.readText() }.getOrNull() != content) {
+                        f.writeText(content)
+                    }
                     f.setReadable(true, false)
+                    f.setWritable(true, false)
                 }
                 for (d in listOf(
                     File(homeDir, ".gemini"),
@@ -172,6 +175,7 @@ object BroAgyPluginProvisioner {
                     skillDir
                 )) {
                     d.setReadable(true, false)
+                    d.setWritable(true, false)
                     d.setExecutable(true, false)
                 }
             } catch (e: Exception) {

@@ -31,11 +31,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import dev.brocode.terminal.BroAudioBridge
 import dev.brocode.terminal.MainActivity
 import dev.brocode.terminal.ui.BroDialogColors
@@ -62,11 +65,18 @@ internal fun AudioRoutingDialog(
     val micPermissionGranted by BroAudioBridge.micPermissionGranted.collectAsState()
     val activeRoutedMic by BroAudioBridge.activeRoutedMic.collectAsState()
     val activeRoutedSpeaker by BroAudioBridge.activeRoutedSpeaker.collectAsState()
-    val micRmsLevel by BroAudioBridge.micRmsLevel.collectAsState()
     val micTestActive by BroAudioBridge.micTestActive.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                BroAudioBridge.stopMicTestMonitor()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
         onDispose {
+            lifecycleOwner.lifecycle.removeObserver(obs)
             BroAudioBridge.stopMicTestMonitor()
         }
     }
@@ -173,20 +183,7 @@ internal fun AudioRoutingDialog(
                             fontFamily = FontFamily.Monospace
                         )
                         if (activeRoutedMic != null) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(Color(0xFF262B36))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(micRmsLevel.coerceIn(0.03f, 1f))
-                                        .fillMaxHeight()
-                                        .background(colors.uiBorder)
-                                )
-                            }
+                            MicRmsBar(barColor = colors.uiBorder)
                         }
                         Text(
                             text = "Speaker now: ${activeRoutedSpeaker ?: "Idle"}",
@@ -317,4 +314,23 @@ internal fun AudioRoutingDialog(
             }
         }
     )
+}
+
+@Composable
+private fun MicRmsBar(barColor: Color) {
+    val micRmsLevel by BroAudioBridge.micRmsLevel.collectAsState()
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(6.dp)
+            .clip(RoundedCornerShape(3.dp))
+            .background(Color(0xFF262B36))
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(micRmsLevel.coerceIn(0.03f, 1f))
+                .fillMaxHeight()
+                .background(barColor)
+        )
+    }
 }

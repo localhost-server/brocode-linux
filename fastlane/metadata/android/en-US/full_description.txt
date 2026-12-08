@@ -1,10 +1,12 @@
 BroCode Linux (BroCU) is a self-contained Ubuntu 24.04.5 LTS ARM64 Linux terminal and compute environment for Android — packaged as one standalone APK with zero root and zero external companion apps required.
 
 Key Capabilities:
-• Self-Contained Ubuntu 24.04.5 LTS (ARM64): Bundles SELinux-compliant PRoot (Android 8–16+ with 64 KB compatibility fallback), static BusyBox, and the official Ubuntu 24.04.5 LTS rootfs with sudo, apt/pkg, git, curl, python3, adb, and pip ready out of the box.
+• Self-Contained Ubuntu 24.04.5 LTS (ARM64): Lightweight ~8.2 MB APK bundling SELinux-compliant PRoot (Android 8–16+ with 64 KB compatibility fallback) and static BusyBox; automatically downloads and SHA-256-verifies Canonical's official Ubuntu 24.04.5 LTS ARM64 rootfs on first launch with sudo, apt/pkg, git, curl, python3, adb, and pip ready out of the box.
 • Zero-Root Vulkan 1.3 GPU & Native Compute: Run SPIR-V GPU compute kernels (bro-gpu), zero-PRoot host ARM64 NEON / filesystem scans (bro-native), and all-core wake-lock builds (bro-boost).
 • Native Android Audio Bridge: Drop-in pw-record, pw-play, arecord, aplay, parec, paplay, pactl, and bro-audio shims bridging Android AudioRecord (hardware AEC & NS) and AudioTrack into Ubuntu — supporting built-in speakerphone AEC, USB-C, and Bluetooth SCO/LE Audio duplex.
 • Dynamic Hardware & Sensor CLI (bro-*): Access every sensor on your device (bro-sensor JSON & real-time NDJSON streams with zero idle drain), Camera2 photos (bro-camera), GPS/location (bro-location), volume, flashlight, TTS, clipboard, notifications, battery, and Wi-Fi info straight from bash.
 • Wi-Fi SSH Server & Live Tab Mirroring: Built-in OpenSSH toggle (:8022) with optional live two-way SSH1/SSH2 tabs mirroring PC sessions on your screen, plus Zero-USB Wireless ADB (Android 11+) notification pairing & fixed-port restart.
 • AMOLED Custom Multi-Tab UI (BroCU): Draggable multi-tab terminal with permanently visible +, on-demand immersive full screen, 7 dark palettes, unlimited 2D HSV color pickers, and 0%–100% stepped transparency.
 • PC Bridge & AI Agent Plugin: Standalone brocu.sh bridge script plus a dual-compatible Antigravity (agy) & Claude Code MCP plugin for remote PTY sessions, file sync, and build offload.
+
+Note: First launch requires an internet connection to download and SHA-256-verify Canonical's official Ubuntu 24.04.5 LTS ARM64 base archive (~29 MB). Ubuntu is a registered trademark of Canonical Ltd. Google and Antigravity are trademarks of Google LLC. BroCode Linux is an independent open-source project not affiliated with or endorsed by Canonical Ltd. or Google LLC.

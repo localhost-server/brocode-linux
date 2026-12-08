@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import codecs
 import concurrent.futures
 import io
 import json
@@ -19,6 +20,7 @@ import re
 import shlex
 import socket
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -65,19 +67,38 @@ def load_config() -> dict[str, Any]:
     return {"default_device": None, "aliases": {}, "known_ips": []}
 
 
+_CONFIG_LOCK = threading.Lock()
+
+
 def save_config(cfg: dict[str, Any]) -> None:
-    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-    CONFIG_FILE.write_text(json.dumps(cfg, indent=2) + "\n", encoding="utf-8")
+    with _CONFIG_LOCK:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(cfg, indent=2) + "\n"
+        fd, tmp_name = tempfile.mkstemp(prefix=".config_", suffix=".tmp", dir=str(CONFIG_DIR))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(payload)
+            os.replace(tmp_name, CONFIG_FILE)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
 
 def _run_cmd(args: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+    kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": timeout,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        proc = subprocess.run(
-            args,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-        )
+        proc = subprocess.run(args, **kwargs)
         return proc.returncode, proc.stdout, proc.stderr
     except FileNotFoundError:
         return 127, "", f"Command not found: {args[0]}"
@@ -97,11 +118,11 @@ def _http_request(
     method: str,
     path: str,
     body: bytes | None = None,
-    content_type: str = "text/plain; charset=utf-8",
+    content_type: str = "application/json; charset=utf-8",
     timeout: float = 30.0,
 ) -> tuple[int, bytes]:
     url = f"http://{host}:{port}{path}"
-    headers = {}
+    headers = {"X-BroCode-Client": "bridge"}
     if body is not None:
         headers["Content-Type"] = content_type
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
@@ -117,10 +138,27 @@ def _http_request(
 def _local_ipv4_subnets() -> list[str]:
     subnets: set[str] = set()
     try:
-        rc, out, _ = _run_cmd(["ip", "-4", "-o", "addr", "show", "scope", "global"], timeout=3.0)
-        if rc == 0:
-            for m in re.finditer(r"inet\s+(\d+\.\d+\.\d+)\.\d+/", out):
-                subnets.add(m.group(1))
+        if os.name == "nt":
+            rc, out, _ = _run_cmd(["ipconfig"], timeout=3.0)
+            if rc == 0:
+                for m in re.finditer(r"IPv4 Address[^:]*:\s*(\d+\.\d+\.\d+)\.\d+", out):
+                    if not m.group(1).startswith(("127.", "169.254.")):
+                        subnets.add(m.group(1))
+        else:
+            rc, out, _ = _run_cmd(["ip", "-4", "-o", "addr", "show", "scope", "global"], timeout=3.0)
+            if rc == 0:
+                for line in out.splitlines():
+                    if any(v in line for v in ("docker", "br-", "veth", "virbr", "tun", "wg")):
+                        continue
+                    m = re.search(r"inet\s+(\d+\.\d+\.\d+)\.\d+/", line)
+                    if m and not m.group(1).startswith(("127.", "169.254.")):
+                        subnets.add(m.group(1))
+            else:
+                rc2, out2, _ = _run_cmd(["ifconfig"], timeout=3.0)
+                if rc2 == 0:
+                    for m in re.finditer(r"inet\s+(\d+\.\d+\.\d+)\.\d+", out2):
+                        if not m.group(1).startswith(("127.", "169.254.")):
+                            subnets.add(m.group(1))
     except Exception:
         pass
     if not subnets:
@@ -129,7 +167,7 @@ def _local_ipv4_subnets() -> list[str]:
                 s.connect(("8.8.8.8", 80))
                 ip = s.getsockname()[0]
                 parts = ip.split(".")
-                if len(parts) == 4:
+                if len(parts) == 4 and not ip.startswith(("127.", "169.254.")):
                     subnets.add(".".join(parts[:3]))
         except Exception:
             pass
@@ -180,11 +218,20 @@ def _list_adb_serials() -> list[dict[str, str]]:
     return devices
 
 
-def _with_adb_bridge(serial: str, fn):
+def _alloc_adb_forward(serial: str) -> int:
+    # Prefer atomic `tcp:0` allocation to avoid parallel port-allocation TOCTOU races
+    rc, out, err = _run_cmd(["adb", "-s", serial, "forward", "tcp:0", f"tcp:{BRIDGE_PORT}"], timeout=8.0)
+    if rc == 0 and out.strip().isdigit():
+        return int(out.strip())
     local_port = _get_free_port()
     rc, _, err = _run_cmd(["adb", "-s", serial, "forward", f"tcp:{local_port}", f"tcp:{BRIDGE_PORT}"], timeout=8.0)
     if rc != 0:
         raise RuntimeError(f"adb forward failed for {serial}: {err.strip()}")
+    return local_port
+
+
+def _with_adb_bridge(serial: str, fn):
+    local_port = _alloc_adb_forward(serial)
     try:
         return fn("127.0.0.1", local_port)
     finally:
@@ -196,47 +243,84 @@ def _derive_alias(model: str, serial: str, cfg: dict[str, Any], extra_hint: str 
         if target == serial:
             return alias
     low = f"{model} {extra_hint}".lower()
-    if "oneplus" in low or "cph2649" in low or "op5d" in low:
+    if "oneplus" in low:
         return "oneplus"
-    if "lenovo" in low or "xt2571" in low or "pad" in low or "tab" in low:
+    if "lenovo" in low or "pad" in low or "tab" in low:
         return "lenovo"
     if "pixel" in low:
         return "pixel"
     if "samsung" in low or "sm-" in low:
         return "samsung"
-    if "xiaomi" in low or "redmi" in low or "poco" in low or "m2012" in low or "alioth" in low:
+    if "xiaomi" in low or "redmi" in low or "poco" in low:
         return "xiaomi"
     slug = re.sub(r"[^a-z0-9]+", "-", model.lower()).strip("-")
     return slug or serial
 
 
 def scan_lan_devices(scan_adb_ports: bool = False) -> list[str]:
-    """Sweeps local /24 subnets for BroCode Linux HTTP bridges (:14321) and optionally ADB ports."""
+    """Sweeps local /24 subnets for Wireless ADB ports (default 5000, cached & 5555-5560) and reconnects."""
     subnets = _local_ipv4_subnets()
-    found_ips: list[str] = []
+    cfg = load_config()
+    cached_ports: list[int] = []
+    cache_file = Path.home() / ".config" / "brocu" / "adb-ports"
+    if cache_file.is_file():
+        for line in cache_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            s = line.strip()
+            if s.isdigit() and 1025 <= int(s) <= 65535 and int(s) != 5037:
+                cached_ports.append(int(s))
+    quick_ports = list(dict.fromkeys(cached_ports + [5000, 5555, 5556, 5557, 5558, 5559, 5560]))
+
     candidates = [f"{sub}.{host}" for sub in subnets for host in range(1, 255)]
-    if not candidates:
-        return []
+    found_ips: list[str] = []
+    connected_ips: set[str] = set()
 
-    def check_ip(ip: str) -> str | None:
-        if _probe_tcp(ip, BRIDGE_PORT, timeout=0.22):
-            return ip
-        return None
+    if candidates:
+        targets = [(ip, p) for ip in candidates for p in quick_ports]
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=96) as ex:
-        for res in ex.map(check_ip, candidates):
-            if res:
-                found_ips.append(res)
+        def check_target(t: tuple[str, int]) -> tuple[str, int] | None:
+            ip, p = t
+            if _probe_tcp(ip, p, timeout=0.18):
+                return (ip, p)
+            return None
 
-    if scan_adb_ports and found_ips:
-        for ip in found_ips:
-            for port in (5555, 5556, 5557, 5558, 5559, 5560):
-                if _probe_tcp(ip, port, timeout=0.25):
-                    _run_cmd(["adb", "connect", f"{ip}:{port}"], timeout=3.0)
-                    break
+        open_targets: list[tuple[str, int]] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=96) as ex:
+            for res in ex.map(check_target, targets):
+                if res is not None:
+                    open_targets.append(res)
+
+        for ip, port in open_targets:
+            if ip in connected_ips:
+                continue
+            rc, out, _ = _run_cmd(["adb", "connect", f"{ip}:{port}"], timeout=3.0)
+            if rc == 0 and ("connected" in out.lower() or "already connected" in out.lower()):
+                connected_ips.add(ip)
+                found_ips.append(ip)
+
+    if scan_adb_ports:
+        # Also sweep custom 5000..6000 ports on previously known IPs that didn't match quick_ports
+        extra_ips = [ip for ip in cfg.get("known_ips", []) if ip not in connected_ips]
+        for ip in extra_ips:
+            stop_ev = threading.Event()
+
+            def _check_p(p: int) -> int | None:
+                if stop_ev.is_set() or p == 5037 or p in quick_ports:
+                    return None
+                if _probe_tcp(ip, p, timeout=0.12):
+                    rc, out, _ = _run_cmd(["adb", "connect", f"{ip}:{p}"], timeout=2.5)
+                    if rc == 0 and ("connected" in out.lower() or "already connected" in out.lower()):
+                        stop_ev.set()
+                        return p
+                return None
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pex:
+                for found_p in pex.map(_check_p, range(5000, 6001)):
+                    if found_p is not None:
+                        connected_ips.add(ip)
+                        found_ips.append(ip)
+                        break
 
     if found_ips:
-        cfg = load_config()
         known = list(dict.fromkeys(found_ips + cfg.get("known_ips", [])))[:16]
         cfg["known_ips"] = known
         save_config(cfg)
@@ -510,18 +594,22 @@ def exec_on_device(
     boost: bool = False,
     timeout_sec: int = 180,
     keep_background: bool = False,
+    _resolved_dev: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    dev = resolve_device(device)
+    if not cmd or not cmd.strip():
+        raise ValueError("Command must not be empty.")
+    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
+    clamped_timeout = max(5, min(3600, int(timeout_sec)))
     full_cmd = cmd
     if cwd:
-        full_cmd = f"mkdir -p {shlex.quote(cwd)} && cd {shlex.quote(cwd)} && {full_cmd}"
+        full_cmd = f"mkdir -p {shlex.quote(cwd)} && cd {shlex.quote(cwd)} && {{ {full_cmd}\n}}"
     if boost:
         full_cmd = f"bro-boost bash -lc {shlex.quote(full_cmd)}"
 
     payload = json.dumps(
         {
             "cmd": full_cmd,
-            "timeoutSec": max(5, min(3600, int(timeout_sec))),
+            "timeoutSec": clamped_timeout,
             "keepBackground": bool(keep_background),
             "user": "bro",
         }
@@ -533,13 +621,15 @@ def exec_on_device(
         "/exec",
         body=payload,
         content_type="application/json; charset=utf-8",
-        timeout=float(timeout_sec) + 20.0,
+        timeout=float(clamped_timeout) + 20.0,
     )
     text = raw.decode("utf-8", errors="replace")
     try:
         res = json.loads(text)
     except Exception:
         res = {"ok": st == 200, "exitCode": 0 if st == 200 else 1, "stdout": text, "stderr": ""}
+    if st != 200 and "exitCode" not in res:
+        res["exitCode"] = 1
     res["device"] = dev["alias"]
     res["deviceModel"] = dev["deviceModel"]
     return res
@@ -550,75 +640,85 @@ def push_to_device(
     remote_path: str,
     device: str | None = None,
     excludes: set[str] | None = None,
+    _resolved_dev: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pushes a local file or directory into Ubuntu on the device (via chunked base64 tar over HTTP bridge)."""
-    src = Path(local_path).expanduser().resolve()
+    orig_src = Path(local_path).expanduser()
+    src = orig_src.resolve()
     if not src.exists():
         raise FileNotFoundError(f"Local path does not exist: {src}")
 
-    dev = resolve_device(device)
-    excl = DEFAULT_SYNC_EXCLUDES if excludes is None else excludes
+    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
+    # Explicit push does not drop build/dist unless caller explicitly passes excludes (sync_and_build passes DEFAULT_SYNC_EXCLUDES)
+    excl = set() if excludes is None else excludes
 
     buf = io.BytesIO()
     file_count = 0
+    push_name = orig_src.name if orig_src.name else src.name
     with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=4) as tar:
         if src.is_file():
-            tar.add(src, arcname=src.name)
+            tar.add(src, arcname=push_name)
             file_count = 1
         else:
             for root, dirs, files in os.walk(src):
                 dirs[:] = [d for d in dirs if d not in excl]
                 rel_root = Path(root).relative_to(src)
+                if not files and not dirs and str(rel_root) != ".":
+                    tar.add(root, arcname=rel_root.as_posix(), recursive=False)
                 for f in files:
                     if f in excl:
                         continue
                     fp = Path(root) / f
-                    if fp.is_symlink():
+                    if fp.is_symlink() or not fp.is_file():
                         continue
-                    arc = str(rel_root / f) if str(rel_root) != "." else f
+                    arc = (rel_root / f).as_posix() if str(rel_root) != "." else f
                     tar.add(fp, arcname=arc)
                     file_count += 1
 
     tar_bytes = buf.getvalue()
     remote_tmp = f"/tmp/bro_push_{int(time.time() * 1000)}_{os.getpid()}.tar.gz"
 
-    # Stream in 56 KB raw chunks (~75 KB base64) to stay safely under Linux ARG_MAX
+    # Stream in 56 KB raw chunks (~75 KB base64) reusing resolved device (no repeated discovery storm)
     chunk_size = 56 * 1024
-    init_res = exec_on_device(f": > {shlex.quote(remote_tmp)}", device=dev["serial"], timeout_sec=20)
+    init_res = exec_on_device(f": > {shlex.quote(remote_tmp)}", timeout_sec=20, _resolved_dev=dev)
     if init_res.get("exitCode", 1) != 0:
         raise RuntimeError(f"Failed to prepare remote temp file: {init_res}")
 
-    for offset in range(0, len(tar_bytes), chunk_size):
-        b64 = base64.b64encode(tar_bytes[offset : offset + chunk_size]).decode("ascii")
-        res = exec_on_device(
-            f"printf '%s' {shlex.quote(b64)} | base64 -d >> {shlex.quote(remote_tmp)}",
-            device=dev["serial"],
-            timeout_sec=30,
-        )
-        if res.get("exitCode", 1) != 0:
-            raise RuntimeError(f"Chunk upload failed at offset {offset}: {res.get('stderr') or res}")
+    try:
+        for offset in range(0, len(tar_bytes), chunk_size):
+            b64 = base64.b64encode(tar_bytes[offset : offset + chunk_size]).decode("ascii")
+            res = exec_on_device(
+                f"printf '%s' {shlex.quote(b64)} | base64 -d >> {shlex.quote(remote_tmp)}",
+                timeout_sec=30,
+                _resolved_dev=dev,
+            )
+            if res.get("exitCode", 1) != 0:
+                raise RuntimeError(f"Chunk upload failed at offset {offset}: {res.get('stderr') or res}")
 
-    if src.is_file():
-        # If remote_path ends with '/' or is an existing directory, extract into it; else move to exact path
-        extract_cmd = (
-            f"if [ -d {shlex.quote(remote_path)} ] || [ {shlex.quote(remote_path)} != {shlex.quote(remote_path.rstrip('/'))} ]; then "
-            f"mkdir -p {shlex.quote(remote_path)} && tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(remote_path)}; "
-            f"else "
-            f"mkdir -p \"$(dirname {shlex.quote(remote_path)})\" && "
-            f"TD=$(mktemp -d) && tar -xzf {shlex.quote(remote_tmp)} -C \"$TD\" && "
-            f"mv \"$TD\"/{shlex.quote(src.name)} {shlex.quote(remote_path)} && rm -rf \"$TD\"; "
-            f"fi; rm -f {shlex.quote(remote_tmp)}"
-        )
-    else:
-        extract_cmd = (
-            f"mkdir -p {shlex.quote(remote_path)} && "
-            f"tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(remote_path)} && "
-            f"rm -f {shlex.quote(remote_tmp)}"
-        )
+        if src.is_file():
+            extract_cmd = (
+                f"if [ -d {shlex.quote(remote_path)} ] || [ {shlex.quote(remote_path)} != {shlex.quote(remote_path.rstrip('/'))} ]; then "
+                f"mkdir -p {shlex.quote(remote_path)} && tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(remote_path)}; "
+                f"else "
+                f"mkdir -p \"$(dirname {shlex.quote(remote_path)})\" && "
+                f"TD=$(mktemp -d) && (tar -xzf {shlex.quote(remote_tmp)} -C \"$TD\" && "
+                f"mv \"$TD\"/{shlex.quote(push_name)} {shlex.quote(remote_path)}); RC=$?; rm -rf \"$TD\"; exit $RC; "
+                f"fi"
+            )
+        else:
+            extract_cmd = (
+                f"mkdir -p {shlex.quote(remote_path)} && "
+                f"tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(remote_path)}"
+            )
 
-    ext_res = exec_on_device(extract_cmd, device=dev["serial"], timeout_sec=120)
-    if ext_res.get("exitCode", 1) != 0:
-        raise RuntimeError(f"Remote extraction failed: {ext_res.get('stderr') or ext_res}")
+        ext_res = exec_on_device(extract_cmd, timeout_sec=120, _resolved_dev=dev)
+        if ext_res.get("exitCode", 1) != 0:
+            raise RuntimeError(f"Remote extraction failed: {ext_res.get('stderr') or ext_res}")
+    finally:
+        try:
+            exec_on_device(f"rm -f {shlex.quote(remote_tmp)}", timeout_sec=15, _resolved_dev=dev)
+        except Exception:
+            pass
 
     return {
         "ok": True,
@@ -630,29 +730,53 @@ def push_to_device(
     }
 
 
+def _safe_extract_tar(tar: tarfile.TarFile, dst: Path) -> None:
+    if sys.version_info >= (3, 12):
+        tar.extractall(path=dst, filter="data")
+        return
+    dst_resolved = dst.resolve()
+    for member in tar.getmembers():
+        if member.issym() or member.islnk() or member.isdev():
+            continue
+        target = (dst_resolved / member.name).resolve()
+        if target != dst_resolved and dst_resolved not in target.parents:
+            raise RuntimeError(f"Unsafe tar member path rejected: {member.name}")
+        tar.extract(member, path=dst_resolved)
+
+
 def pull_from_device(
     remote_path: str,
     local_path: str,
     device: str | None = None,
+    _resolved_dev: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Pulls a file or directory from Ubuntu on the Android device back to the PC."""
-    dev = resolve_device(device)
+    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
     dst = Path(local_path).expanduser().resolve()
 
-    # Pack remote path to tar.gz and base64-stream back in chunks
+    # Pack remote path to tar.gz (-h dereferences symlinks) with unique marker to ignore login dotfile output
     prep_cmd = (
         f"RP={shlex.quote(remote_path)}; "
         f"if [ ! -e \"$RP\" ]; then echo 'NOT_FOUND' >&2; exit 2; fi; "
         f"TF=\"/tmp/bro_pull_$$.tar.gz\"; "
-        f"if [ -d \"$RP\" ]; then tar -czf \"$TF\" -C \"$RP\" . && echo \"DIR:$(wc -c < \"$TF\"):$TF\"; "
-        f"else tar -czf \"$TF\" -C \"$(dirname \"$RP\")\" \"$(basename \"$RP\")\" && echo \"FILE:$(wc -c < \"$TF\"):$TF:$(basename \"$RP\")\"; fi"
+        f"if [ -d \"$RP\" ]; then "
+        f"(tar -chzf \"$TF\" -C \"$RP\" . && echo \"BROCODE_PULL_META:DIR:$(wc -c < \"$TF\"):$TF\") || {{ rm -f \"$TF\"; exit 1; }}; "
+        f"else "
+        f"(tar -chzf \"$TF\" -C \"$(dirname \"$RP\")\" \"$(basename \"$RP\")\" && echo \"BROCODE_PULL_META:FILE:$(wc -c < \"$TF\"):$TF:$(basename \"$RP\")\") || {{ rm -f \"$TF\"; exit 1; }}; "
+        f"fi"
     )
-    prep = exec_on_device(prep_cmd, device=dev["serial"], timeout_sec=60)
+    prep = exec_on_device(prep_cmd, timeout_sec=60, _resolved_dev=dev)
     if prep.get("exitCode", 1) != 0:
         raise RuntimeError(f"Remote path error ({remote_path}): {prep.get('stderr') or prep.get('stdout')}")
 
-    meta = (prep.get("stdout") or "").strip().splitlines()[-1]
-    parts = meta.split(":")
+    meta_line = ""
+    for line in reversed((prep.get("stdout") or "").splitlines()):
+        if line.startswith("BROCODE_PULL_META:"):
+            meta_line = line[len("BROCODE_PULL_META:"):]
+            break
+    if not meta_line:
+        raise RuntimeError(f"Unexpected pull metadata output: {prep.get('stdout')!r}")
+    parts = meta_line.split(":", 3)
     kind = parts[0]
     total_size = int(parts[1])
     remote_tf = parts[2]
@@ -666,18 +790,24 @@ def pull_from_device(
             read_cmd = (
                 f"python3 -c \"import base64,sys; "
                 f"f=open({remote_tf!r},'rb'); f.seek({offset}); d=f.read({chunk_bytes}); "
-                f"sys.stdout.write(base64.b64encode(d).decode('ascii'))\""
+                f"sys.stdout.write('BROCODE_CHUNK:' + base64.b64encode(d).decode('ascii'))\""
             )
-            chunk_res = exec_on_device(read_cmd, device=dev["serial"], timeout_sec=60)
+            chunk_res = exec_on_device(read_cmd, timeout_sec=60, _resolved_dev=dev)
             if chunk_res.get("exitCode", 1) != 0:
                 raise RuntimeError(f"Pull chunk failed at {offset}: {chunk_res.get('stderr')}")
-            decoded = base64.b64decode(chunk_res.get("stdout", ""))
+            stdout_str = chunk_res.get("stdout", "")
+            marker_idx = stdout_str.rfind("BROCODE_CHUNK:")
+            b64_payload = stdout_str[marker_idx + len("BROCODE_CHUNK:"):].strip() if marker_idx >= 0 else stdout_str.strip()
+            decoded = base64.b64decode(b64_payload)
             if not decoded:
                 break
             raw_chunks.extend(decoded)
             offset += len(decoded)
     finally:
-        exec_on_device(f"rm -f {shlex.quote(remote_tf)}", device=dev["serial"], timeout_sec=15)
+        try:
+            exec_on_device(f"rm -f {shlex.quote(remote_tf)}", timeout_sec=15, _resolved_dev=dev)
+        except Exception:
+            pass
 
     with tarfile.open(fileobj=io.BytesIO(bytes(raw_chunks)), mode="r:gz") as tar:
         if kind == "FILE":
@@ -687,13 +817,18 @@ def pull_from_device(
                 raise RuntimeError(f"Failed to extract {remote_basename}")
             target_file = dst / remote_basename if dst.is_dir() else dst
             target_file.parent.mkdir(parents=True, exist_ok=True)
+            if target_file.exists():
+                try:
+                    os.chmod(target_file, target_file.stat().st_mode | 0o200)
+                except OSError:
+                    pass
             target_file.write_bytes(extracted.read())
             if member.mode & 0o111:
-                os.chmod(target_file, member.mode & 0o777)
+                os.chmod(target_file, (member.mode & 0o777) | 0o200)
             saved_to = str(target_file)
         else:
             dst.mkdir(parents=True, exist_ok=True)
-            tar.extractall(path=dst)
+            _safe_extract_tar(tar, dst)
             saved_to = str(dst)
 
     return {
@@ -724,34 +859,41 @@ def sync_and_build(
     if not src.is_dir():
         raise FileNotFoundError(f"Local project directory does not exist: {src}")
 
+    if isinstance(pull_artifacts, str):
+        pull_artifacts = [pull_artifacts]
+
     dev = resolve_device(device)
-    proj_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", src.name).strip("-") or "project"
-    target_remote = remote_dir or f"/home/bro/builds/{proj_slug}"
+    proj_slug = re.sub(r"[^a-zA-Z0-9._-]+", "-", src.name).strip(".-") or "project"
+    target_remote = (remote_dir or f"/home/bro/builds/{proj_slug}").rstrip("/") or "/"
 
     t0 = time.monotonic()
     if clean_remote:
-        exec_on_device(f"rm -rf {shlex.quote(target_remote)}", device=dev["serial"], timeout_sec=30)
+        if target_remote in ("/", "/home", "/home/bro", "/root", "/sdcard", "/tmp") or "/../" in f"{target_remote}/":
+            raise ValueError(f"Refusing to clean_remote protected path: {target_remote}")
+        exec_on_device(f"rm -rf {shlex.quote(target_remote)}", timeout_sec=30, _resolved_dev=dev)
 
-    sync_info = push_to_device(str(src), target_remote, device=dev["serial"])
+    sync_info = push_to_device(str(src), target_remote, excludes=DEFAULT_SYNC_EXCLUDES, _resolved_dev=dev)
     sync_ms = int((time.monotonic() - t0) * 1000)
 
     t1 = time.monotonic()
     build_res = exec_on_device(
         build_cmd,
-        device=dev["serial"],
         cwd=target_remote,
         boost=boost,
         timeout_sec=timeout_sec,
+        _resolved_dev=dev,
     )
     build_ms = int((time.monotonic() - t1) * 1000)
 
     pulled: list[dict[str, Any]] = []
     if build_res.get("exitCode") == 0 and pull_artifacts:
         for rel in pull_artifacts:
-            rel_clean = rel.lstrip("/")
-            rpath = f"{target_remote}/{rel_clean}"
-            lpath = str(src / rel_clean)
-            pulled.append(pull_from_device(rpath, lpath, device=dev["serial"]))
+            rel_norm = rel.replace("\\", "/").lstrip("/")
+            lpath_obj = (src / rel_norm).resolve()
+            if lpath_obj != src and src not in lpath_obj.parents:
+                raise ValueError(f"pull_artifacts path escapes local project directory: {rel}")
+            rpath = f"{target_remote}/{rel_norm}"
+            pulled.append(pull_from_device(rpath, str(lpath_obj), _resolved_dev=dev))
 
     return {
         "ok": build_res.get("exitCode") == 0,
@@ -779,27 +921,20 @@ def get_hardware_summary(device: str | None = None) -> dict[str, Any]:
 
 
 def open_in_android_tab(cmd: str, device: str | None = None) -> dict[str, Any]:
+    if not cmd or not cmd.strip():
+        raise ValueError("Command must not be empty.")
     dev = resolve_device(device)
-    if dev["transport"] != "adb":
-        raise RuntimeError("Opening a visible Android tab requires ADB transport (currently connected via HTTP only).")
-    rc, out, err = _run_cmd(
-        [
-            "adb",
-            "-s",
-            dev["serial"],
-            "shell",
-            "am",
-            "start",
-            "-n",
-            "dev.brocode.terminal/.MainActivity",
-            "--es",
-            "exec_in_tab",
-            cmd,
-        ],
-        timeout=10.0,
+    payload = json.dumps({"cmd": cmd}).encode("utf-8")
+    st, raw = call_bridge(
+        dev,
+        "POST",
+        "/terminal-open-tab",
+        body=payload,
+        content_type="application/json; charset=utf-8",
+        timeout=20.0,
     )
-    if rc != 0:
-        raise RuntimeError(f"am start failed: {err.strip() or out.strip()}")
+    if st != 200:
+        raise RuntimeError(f"/terminal-open-tab failed (HTTP {st}): {raw.decode('utf-8', errors='replace')}")
     return {"ok": True, "device": dev["alias"], "deviceModel": dev["deviceModel"], "command": cmd}
 
 
@@ -808,10 +943,12 @@ def open_in_android_tab(cmd: str, device: str | None = None) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 _ANSI_ESCAPE_RE = re.compile(
-    r"\x1b\[[0-?]*[ -/]*[@-~]"      # CSI sequences
+    r"\x1b\[[0-?]*[ -/]*[@-~]"           # CSI sequences
     r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC sequences (window title, etc.)
-    r"|\x1b[@-Z\\-_]"               # 2-byte ESC sequences
-    r"|\x07"                        # BEL
+    r"|\x1b[PX^_][^\x1b]*\x1b\\"         # DCS / SOS / PM / APC sequences
+    r"|\x1b[()#][0-9A-Za-z]"             # Charset designators (e.g. \x1b(B)
+    r"|\x1b[@-Z\\-_=>]"                  # 2-byte ESC & keypad sequences
+    r"|[\x07\x08]"                       # BEL / BS
 )
 
 
@@ -858,26 +995,22 @@ class PersistentPtySession:
 
     def _connect(self) -> None:
         ensure_bridge_running(self.dev)
+        self._send_lock = threading.Lock()
         if self.dev["transport"] == "adb":
-            local_port = _get_free_port()
-            rc, _, err = _run_cmd(
-                ["adb", "-s", self.dev["serial"], "forward", f"tcp:{local_port}", f"tcp:{BRIDGE_PORT}"],
-                timeout=8.0,
-            )
-            if rc != 0:
-                raise RuntimeError(f"adb forward failed for {self.dev['serial']}: {err.strip()}")
+            local_port = _alloc_adb_forward(self.dev["serial"])
             self._adb_local_port = local_port
             host, port = "127.0.0.1", local_port
         else:
             host, port = self.dev["lanIp"], BRIDGE_PORT
 
-        sock = socket.create_connection((host, port), timeout=15.0)
+        sock = socket.create_connection((host, port), timeout=65.0)
         try:
             sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             tab_flag = 1 if self.mirror_tab else 0
             req = (
                 f"GET /shell?cols={self.cols}&rows={self.rows}&tab={tab_flag} HTTP/1.1\r\n"
                 f"Host: {host}\r\n"
+                f"X-BroCode-Client: bridge\r\n"
                 f"Connection: close\r\n"
                 f"\r\n"
             ).encode("ascii")
@@ -943,6 +1076,11 @@ class PersistentPtySession:
             with self._cond:
                 self._eof = True
                 self._cond.notify_all()
+            try:
+                sock.close()
+            except Exception:
+                pass
+            self._cleanup_forward()
 
     @property
     def is_alive(self) -> bool:
@@ -983,6 +1121,13 @@ class PersistentPtySession:
             self._read_offset = self._total_received
             return data
 
+    def send_raw(self, data: bytes) -> None:
+        with self._send_lock:
+            sock = self._sock
+            if not self.is_alive or sock is None:
+                raise RuntimeError(f"Session '{self.session_id}' is closed.")
+            sock.sendall(data)
+
     def send(
         self,
         text: str,
@@ -991,12 +1136,10 @@ class PersistentPtySession:
         idle_ms: int = 450,
         raw_ansi: bool = False,
     ) -> dict[str, Any]:
-        if not self.is_alive or self._sock is None:
-            raise RuntimeError(f"Session '{self.session_id}' is closed.")
         with self._cond:
             cursor = self._total_received
         payload = text + ("\r" if add_newline else "")
-        self._sock.sendall(payload.encode("utf-8"))
+        self.send_raw(payload.encode("utf-8"))
         raw = self.wait_for_output(cursor, wait_ms=wait_ms, idle_ms=idle_ms)
         decoded = raw.decode("utf-8", errors="replace")
         return {
@@ -1022,8 +1165,9 @@ class PersistentPtySession:
                 self._read_offset = self._total_received
             decoded = raw.decode("utf-8", errors="replace")
             out_text = decoded if raw_ansi else strip_ansi(decoded)
-            if tail_chars > 0 and len(out_text) > tail_chars:
-                out_text = out_text[-tail_chars:]
+            limit = int(tail_chars) if tail_chars and int(tail_chars) > 0 else 8000
+            if len(out_text) > limit:
+                out_text = out_text[-limit:]
         else:
             with self._cond:
                 cursor = self._read_offset
@@ -1069,6 +1213,7 @@ class PersistentPtySession:
         self._sock = None
         if sock is not None:
             try:
+                sock.settimeout(1.0)
                 sock.sendall(b"\x03\x04")
             except Exception:
                 pass
@@ -1115,15 +1260,31 @@ class SessionManager:
             rows=rows,
             mirror_tab=mirror_tab,
         )
+        old_sess = None
         with self._lock:
+            existing = self._sessions.get(sid)
+            if existing is not None:
+                if existing.is_alive:
+                    sess.close()
+                    raise RuntimeError(f"Session '{sid}' is already open.")
+                old_sess = existing
             self._sessions[sid] = sess
+        if old_sess is not None:
+            try:
+                old_sess.close()
+            except Exception:
+                pass
 
-        # Wait briefly for initial login prompt
-        initial_raw = sess.wait_for_output(0, wait_ms=3000, idle_ms=450)
-        initial_out = strip_ansi(initial_raw.decode("utf-8", errors="replace"))
-        if initial_cwd:
-            cd_res = sess.send(f"mkdir -p {shlex.quote(initial_cwd)} && cd {shlex.quote(initial_cwd)}", wait_ms=2500, idle_ms=350)
-            initial_out = (initial_out + cd_res["output"]).strip()
+        try:
+            # Wait briefly for initial login prompt
+            initial_raw = sess.wait_for_output(0, wait_ms=3000, idle_ms=450)
+            initial_out = strip_ansi(initial_raw.decode("utf-8", errors="replace"))
+            if initial_cwd:
+                cd_res = sess.send(f"mkdir -p {shlex.quote(initial_cwd)} && cd {shlex.quote(initial_cwd)}", wait_ms=2500, idle_ms=350)
+                initial_out = (initial_out + cd_res["output"]).strip()
+        except Exception:
+            self.close_session(sid)
+            raise
 
         return {
             "ok": True,

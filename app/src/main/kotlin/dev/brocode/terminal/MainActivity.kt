@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -204,9 +205,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        val density = resources.displayMetrics.density
+        val dm = resources.displayMetrics
+        val density = dm.density
+        val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
         val topSwipeZonePx = 48f * density
-        val topBarHeightPx = 54f * density
+        val topBarHeightPx = 56f * density * fontScale
         val swipeTriggerPx = 20f * density
 
         when (ev.actionMasked) {
@@ -273,12 +276,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startComputeService(incoming: Intent?) {
+        @Suppress("UNUSED_VARIABLE")
+        val ignored = incoming
         TerminalHub.startBootstrapIfNeeded(this)
         val svcIntent = Intent(this, BroCodeLinuxService::class.java)
-        val cmdExtra = incoming?.getStringExtra("exec_in_tab")
-        if (!cmdExtra.isNullOrBlank()) {
-            svcIntent.putExtra("exec_in_tab", cmdExtra)
-        }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(svcIntent)
@@ -286,7 +287,9 @@ class MainActivity : ComponentActivity() {
                 startService(svcIntent)
             }
         } catch (_: Exception) {
-            startService(svcIntent)
+            try {
+                startService(svcIntent)
+            } catch (_: Exception) {}
         }
     }
 
@@ -602,11 +605,13 @@ private fun BroCuHybridTerminalApp(activity: MainActivity) {
     val density = LocalDensity.current
     val statusBarTopPx = WindowInsets.statusBars.getTop(density)
     val lastStatusRevealKey = remember { intArrayOf(-1) }
+    val fullScreenEnteredAtMs = remember { longArrayOf(0L) }
     val statusRevealKey = if (isFullScreen && statusBarTopPx > 0) 1 else 0
     SideEffect {
         if (lastStatusRevealKey[0] != statusRevealKey) {
             lastStatusRevealKey[0] = statusRevealKey
-            if (statusRevealKey == 1) {
+            val elapsed = System.currentTimeMillis() - fullScreenEnteredAtMs[0]
+            if (statusRevealKey == 1 && elapsed > 600L) {
                 activity.revealTopBar()
             }
         }
@@ -658,6 +663,7 @@ private fun BroCuHybridTerminalApp(activity: MainActivity) {
         Modifier
             .fillMaxSize()
             .background(termBgColor)
+            .windowInsetsPadding(WindowInsets.displayCutout)
             .imePadding()
     } else {
         Modifier
@@ -718,6 +724,17 @@ private fun BroCuHybridTerminalApp(activity: MainActivity) {
                                 fontSize = 12.sp,
                                 fontFamily = FontFamily.Monospace
                             )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Text(
+                                text = "Retry Setup",
+                                color = Color.Black,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .background(AccentOrange, androidx.compose.foundation.shape.RoundedCornerShape(6.dp))
+                                    .clickable { TerminalHub.startBootstrapIfNeeded(context) }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
                         }
                     }
                 } else {
@@ -771,6 +788,14 @@ private fun BroCuHybridTerminalApp(activity: MainActivity) {
                         },
                         update = { view ->
                             TerminalHub.attachTerminalView(view)
+                        },
+                        onRelease = { view ->
+                            try {
+                                view.setTerminalCursorBlinkerState(false, false)
+                            } catch (_: Throwable) {}
+                            if (terminalViewInstance === view) {
+                                terminalViewInstance = null
+                            }
                         }
                     )
                 }
@@ -805,10 +830,11 @@ private fun BroCuHybridTerminalApp(activity: MainActivity) {
                     onPaste = { pasteClipboard() },
                     onToggleFullScreen = {
                         val nextFull = !isFullScreen
-                        activity.applyWindowFullScreen(nextFull)
                         if (nextFull) {
+                            fullScreenEnteredAtMs[0] = System.currentTimeMillis()
                             activity.topBarRevealedFlow.value = false
                         }
+                        activity.applyWindowFullScreen(nextFull)
                     }
                 )
             }

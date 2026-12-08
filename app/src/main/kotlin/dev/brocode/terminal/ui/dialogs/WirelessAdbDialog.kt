@@ -18,7 +18,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -73,16 +76,19 @@ internal fun WirelessAdbDialog(
     var wadbPortInput by remember { mutableStateOf(initialPortText) }
     var wadbPairCodeInput by remember { mutableStateOf("") }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(Unit) {
         BroWirelessAdbManager.startDiscovery(context)
         onDispose {
             BroWirelessAdbManager.stopDiscovery(keepIfPairing = true)
         }
     }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(lifecycleOwner) {
         while (true) {
             delay(3000L)
-            BroWirelessAdbManager.refreshStatus(context)
+            if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)) {
+                BroWirelessAdbManager.refreshStatus(context)
+            }
         }
     }
 
@@ -107,6 +113,7 @@ internal fun WirelessAdbDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

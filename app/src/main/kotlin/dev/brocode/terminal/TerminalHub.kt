@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Browser
 import android.util.Log
+import android.widget.Toast
 import com.termux.terminal.TerminalEmulator
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
@@ -21,10 +22,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 import java.lang.ref.WeakReference
+import java.nio.file.Files
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 data class SessionTab(
     val id: Int,
@@ -216,6 +221,9 @@ object TerminalHub {
         mainHandler.post {
             val existing = _tabs.value
             _tabs.value = emptyList()
+            _activeTabId.value = 0
+            terminalViewRef = null
+            pendingSessionInputs.clear()
             nextTabId = 1
             nextLocalTabNum = 1
             nextSshTabNum = 1
@@ -303,18 +311,58 @@ object TerminalHub {
     }
 
     fun syncStorageState(context: Context) {
-        val mgr = getManager(context)
-        mgr.syncStorageLinkState()
-        _storageLinked.value = mgr.isStorageLinked()
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            val mgr = getManager(appCtx)
+            mgr.syncStorageLinkState()
+            _storageLinked.value = mgr.isStorageLinked()
+        }
     }
 
     fun setStorageLinked(context: Context, enabled: Boolean, onDone: (Boolean) -> Unit = {}) {
-        val mgr = getManager(context)
-        mgr.setStorageLinked(enabled)
-        val linkedNow = mgr.isStorageLinked()
-        _storageLinked.value = linkedNow
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            val mgr = getManager(appCtx)
+            mgr.setStorageLinked(enabled)
+            val linkedNow = mgr.isStorageLinked()
+            _storageLinked.value = linkedNow
+            mainHandler.post {
+                onDone(linkedNow)
+            }
+        }
+    }
+
+    fun runBackupHomeToDownloads(context: Context) {
+        val appCtx = context.applicationContext
         mainHandler.post {
-            onDone(linkedNow)
+            Toast.makeText(appCtx, "Backing up /home/bro to Downloads...", Toast.LENGTH_SHORT).show()
+        }
+        ioScope.launch {
+            val res = getManager(appCtx).backupHomeToDownloads()
+            val msg = res.fold(
+                onSuccess = { "Saved /sdcard/Download/$it" },
+                onFailure = { "Backup failed: ${it.message}" }
+            )
+            mainHandler.post {
+                Toast.makeText(appCtx, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun runRestoreLatestFromDownloads(context: Context) {
+        val appCtx = context.applicationContext
+        mainHandler.post {
+            Toast.makeText(appCtx, "Restoring latest backup from Downloads...", Toast.LENGTH_SHORT).show()
+        }
+        ioScope.launch {
+            val res = getManager(appCtx).restoreLatestFromDownloads()
+            val msg = res.fold(
+                onSuccess = { "Restored $it" },
+                onFailure = { "Restore failed: ${it.message}" }
+            )
+            mainHandler.post {
+                Toast.makeText(appCtx, msg, Toast.LENGTH_LONG).show()
+            }
         }
     }
 
@@ -439,28 +487,68 @@ object TerminalHub {
     fun resetActiveSession() {
         mainHandler.post {
             val session = getActiveSession() ?: return@post
-            session.reset()
-            applyThemeToSession(session, _activeTheme.value)
+            if (session.emulator != null) {
+                session.reset()
+                applyThemeToSession(session, _activeTheme.value)
+            }
             terminalViewRef?.get()?.onScreenUpdated()
         }
     }
 
-    fun factoryResetContainer(context: Context) {
-        val mgr = getManager(context)
-        mainHandler.post {
-            for (tab in _tabs.value) {
-                tab.session.finishIfRunning()
+    private fun deleteSymlinkSafe(target: File) {
+        if (!target.exists() && !Files.isSymbolicLink(target.toPath())) return
+        if (Files.isSymbolicLink(target.toPath())) {
+            try {
+                Files.deleteIfExists(target.toPath())
+            } catch (_: Exception) {
+                target.delete()
             }
-            _tabs.value = emptyList()
-            _isReady.value = false
-            _statusText.value = "Resetting Ubuntu 24.04 container..."
+            return
+        }
+        if (target.isDirectory) {
+            target.listFiles()?.forEach { child ->
+                deleteSymlinkSafe(child)
+            }
+        }
+        try {
+            Files.deleteIfExists(target.toPath())
+        } catch (_: Exception) {
+            target.delete()
+        }
+    }
+
+    fun factoryResetContainer(context: Context) {
+        val appCtx = context.applicationContext
+        val mgr = getManager(appCtx)
+        // Update ready/initializing synchronously before launching ioScope to avoid race with startBootstrapIfNeeded
+        _isReady.value = false
+        initializing = false
+        _errorText.value = null
+        _statusText.value = "Resetting Ubuntu 24.04 container..."
+        val finishLatch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                for (tab in _tabs.value) {
+                    try { tab.session.finishIfRunning() } catch (_: Exception) {}
+                }
+                _tabs.value = emptyList()
+                _activeTabId.value = 0
+                pendingSessionInputs.clear()
+            } finally {
+                finishLatch.countDown()
+            }
         }
         ioScope.launch {
             try {
-                mgr.rootfsDir.deleteRecursively()
-                mgr.supportDir.deleteRecursively()
-            } catch (_: Exception) {}
-            startBootstrapIfNeeded(context)
+                finishLatch.await(2, TimeUnit.SECONDS)
+                // Critical: unlink /sdcard symlinks FIRST and never follow symlinks during recursive delete
+                mgr.unlinkStorageSymlinks()
+                deleteSymlinkSafe(mgr.rootfsDir)
+                deleteSymlinkSafe(mgr.supportDir)
+            } catch (e: Exception) {
+                Log.w(TAG, "factoryResetContainer cleanup warning: ${e.message}")
+            }
+            startBootstrapIfNeeded(appCtx)
         }
     }
 
@@ -669,18 +757,67 @@ object TerminalHub {
             .asReversed()
     }
 
+    private val pendingSessionInputs = LinkedHashMap<TerminalSession, StringBuilder>()
+
+    fun onSessionEmulatorReady(session: TerminalSession) {
+        applyThemeToSession(session, _activeTheme.value)
+        val pending = pendingSessionInputs.remove(session)?.toString()
+        if (!pending.isNullOrEmpty() && session.pid > 0) {
+            val bytes = pending.toByteArray(Charsets.UTF_8)
+            session.write(bytes, 0, bytes.size)
+        }
+        terminalViewRef?.get()?.onScreenUpdated()
+    }
+
     fun sendToActiveSession(text: String) {
         mainHandler.post {
             val session = getActiveSession() ?: createNewTab()?.session ?: return@post
+            if (session.emulator == null || session.pid <= 0) {
+                val buf = pendingSessionInputs.getOrPut(session) { StringBuilder() }
+                if (buf.length < 65_536) {
+                    buf.append(text)
+                }
+                return@post
+            }
             val bytes = text.toByteArray(Charsets.UTF_8)
             session.write(bytes, 0, bytes.size)
             terminalViewRef?.get()?.onScreenUpdated()
         }
     }
 
+    fun openTabAndRun(command: String) {
+        mainHandler.post {
+            val tab = createNewTab() ?: return@post
+            val payload = command.trimEnd() + "\n"
+            if (tab.session.emulator == null || tab.session.pid <= 0) {
+                pendingSessionInputs.getOrPut(tab.session) { StringBuilder() }.append(payload)
+            } else {
+                val bytes = payload.toByteArray(Charsets.UTF_8)
+                tab.session.write(bytes, 0, bytes.size)
+                terminalViewRef?.get()?.onScreenUpdated()
+            }
+        }
+    }
+
     fun getActiveTranscript(): String {
-        val session = getActiveSession() ?: return ""
-        return session.emulator?.screen?.transcriptText ?: ""
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            val session = getActiveSession() ?: return ""
+            return session.emulator?.screen?.transcriptText ?: ""
+        }
+        var result = ""
+        val latch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                val session = getActiveSession()
+                result = session?.emulator?.screen?.transcriptText ?: ""
+            } catch (_: Throwable) {
+                result = ""
+            } finally {
+                latch.countDown()
+            }
+        }
+        latch.await(2, TimeUnit.SECONDS)
+        return result
     }
 
     fun toggleCtrl(): Boolean {
@@ -727,7 +864,6 @@ object TerminalHub {
 
     private val sessionClient = object : TerminalSessionClient {
         override fun onTextChanged(changedSession: TerminalSession) {
-            refreshAgyStatus()
             val view = terminalViewRef?.get() ?: return
             if (view.currentSession === changedSession) {
                 view.onScreenUpdated()

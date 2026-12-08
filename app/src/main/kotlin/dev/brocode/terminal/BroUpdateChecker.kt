@@ -119,12 +119,16 @@ object BroUpdateChecker {
                 setRequestProperty("Accept", "application/vnd.github+json")
                 setRequestProperty("User-Agent", "BroCodeLinux/$installedVer")
             }
-            val code = conn.responseCode
-            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.bufferedReader()
-                ?.use { it.readText() }
-                .orEmpty()
-            conn.disconnect()
+            val (code, body) = try {
+                val c = conn.responseCode
+                val b = (if (c in 200..299) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    .orEmpty()
+                c to b
+            } finally {
+                conn.disconnect()
+            }
 
             if (code !in 200..299 || body.isBlank()) {
                 return UpdateCheckResult(

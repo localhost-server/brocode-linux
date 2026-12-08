@@ -70,7 +70,7 @@
             "name": "Does BroCode Linux require external companion apps, PulseAudio, or root access?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. BroCode Linux bundles its own terminal emulator, Android 10-16 SELinux-compliant PRoot runtime, BusyBox, Ubuntu 24.04.5 LTS ARM64 rootfs, and a native Android AudioRecord/AudioTrack bridge inside a single APK with zero root and zero external apps required."
+              "text": "No. BroCode Linux embeds its own terminal emulator, Android 8-16+ SELinux-compliant PRoot runtime, BusyBox, Vulkan 1.3 compute engine, and native Android AudioRecord/AudioTrack bridge inside one ~8.2 MB APK, and automatically downloads Canonical's SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs on first launch with zero root and zero external apps required."
             }
           },
           {
@@ -86,7 +86,7 @@
             "name": "Why is the APK built for arm64-v8a instead of 32-bit ARM?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Both the bundled Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (agy) require 64-bit architectures (arm64 or amd64) and do not support 32-bit ARM. Virtually all Android phones and tablets shipped since 2018 run 64-bit arm64-v8a."
+              "text": "Both the Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (agy) require 64-bit architectures (arm64 or amd64) and do not support 32-bit ARM. Virtually all Android phones and tablets shipped since 2018 run 64-bit arm64-v8a."
             }
           }
         ]
@@ -291,7 +291,7 @@
       <div class="features">
         <div class="card">
           <h3>Self-Contained Ubuntu 24.04.5 LTS</h3>
-          <p>Bundles Android 10–16 SELinux-compliant PRoot (<code>AOXP</code> + 64KB-page fallback), static BusyBox, and Ubuntu 24.04.5 ARM64 rootfs inside one APK with <code>sudo</code>, <code>apt</code>/<code>pkg</code>, and <code>pip</code> ready immediately.</p>
+          <p>Lightweight <code>~8.2 MB</code> APK bundling Android 8–16+ SELinux-compliant PRoot (<code>AOXP</code> + 64KB-page fallback) and static BusyBox; automatically downloads and SHA-256-verifies Canonical&apos;s official Ubuntu 24.04.5 LTS ARM64 rootfs on first launch (cached for offline reset) with <code>sudo</code>, <code>apt</code>/<code>pkg</code>, <code>adb</code>, and <code>pip</code> ready.</p>
         </div>
         <div class="card">
           <h3>Native Android Audio Bridge (<code>/voice</code> Duplex)</h3>
@@ -376,7 +376,7 @@
             <tr>
               <td><strong>Android 8.0+ (ARM64)</strong></td>
               <td><a href="https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk"><strong>brocode-linux-0.1.0-arm64.apk</strong></a></td>
-              <td><code>arm64-v8a</code> standalone APK (Ubuntu 24.04.5 LTS + PRoot + native audio bridge; Obtainium supported)</td>
+              <td>Lightweight <code>~8.2 MB</code> <code>arm64-v8a</code> APK (PRoot + BusyBox + Vulkan + audio bridge; downloads SHA-256-verified Ubuntu 24.04.5 LTS on first launch; Obtainium supported)</td>
             </tr>
             <tr>
               <td><strong>PC Bridge Script (Linux / macOS / WSL)</strong></td>
@@ -386,7 +386,7 @@
             <tr>
               <td><strong>SHA-256 Checksums</strong></td>
               <td><a href="https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt"><strong>SHA256SUMS.txt</strong></a></td>
-              <td>APK Signing Cert SHA-256: <code>54d03d1782584047efb8c633b14164d4a37a355133b0c396bc4c30b564abb4ed</code></td>
+              <td>APK Signing Cert SHA-256: <code>ec28685571cf7f6eb124987f24ea270f8d142f9086ff0dddb065b5f67d384edd</code></td>
             </tr>
             <tr>
               <td><strong>Source Code</strong></td>
@@ -421,7 +421,7 @@ git clone https://github.com/localhost-server/brocode-linux.git
 brocode devices                                  # Auto-discover Android devices (USB/Wireless ADB or LAN)
 brocode shell --tab                              # Interactive Ubuntu PTY (--tab mirrors live on Android)
 brocode exec -d oneplus "bro-gpu info"           # Run a one-shot command on a specific device
-brocode build . -- "GOOS=linux GOARCH=amd64 go build -o bin/app ." --pull bin/app</pre>
+brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."</pre>
       </div>
     </section>
 
@@ -486,7 +486,7 @@ curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main
 mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o ~/.local/bin/brocu &amp;&amp; chmod +x ~/.local/bin/brocu
 
 # Commands (supports global flags before command: -s/--serial &lt;id&gt;, -p/--port &lt;port&gt;, --ports 5000-6000):
-./brocu.sh scan [--all]                  # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)
+./brocu.sh scan                          # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)
 ./brocu.sh devices                       # List online ADB devices &amp; show which have BroCode Linux
 ./brocu.sh shell [--tab]                 # Attach interactive Ubuntu PTY (--tab mirrors live on Android)
 ./brocu.sh open                          # Wake/launch BroCode Linux on Android &amp; print bridge health
@@ -505,7 +505,7 @@ mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lo
       <p class="sec-sub">Common questions about BroCode Linux, voice routing, and device compatibility.</p>
       <details open>
         <summary>Does BroCode Linux require external companion apps, PulseAudio, or root?</summary>
-        <p>No. BroCode Linux is completely standalone. It embeds its own terminal emulator, SELinux-compliant PRoot binary, BusyBox, Ubuntu 24.04.5 LTS rootfs, native Android audio bridge (with hardware speakerphone AEC &amp; Bluetooth duplex), and Vulkan 1.3 compute engine inside one APK.</p>
+        <p>No. BroCode Linux is completely standalone. It embeds its own terminal emulator, SELinux-compliant PRoot binary, BusyBox, native Android audio bridge (with hardware speakerphone AEC &amp; Bluetooth duplex), and Vulkan 1.3 compute engine inside one <code>~8.2 MB</code> APK, and fetches Canonical&apos;s official SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs automatically on first launch.</p>
       </details>
       <details>
         <summary>How do I switch between device mic/speaker, Bluetooth earbuds, or USB-C headsets?</summary>
@@ -513,15 +513,15 @@ mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lo
       </details>
       <details>
         <summary>Why is there only an ARM64 APK and no 32-bit ARM build?</summary>
-        <p>Both the bundled Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (<code>agy</code>) require 64-bit architectures (<code>arm64</code> or <code>amd64</code>). Virtually all modern Android phones and tablets since 2018 run 64-bit <code>arm64-v8a</code>.</p>
+        <p>Both the Ubuntu 24.04.5 LTS ARM64 userland and Google Antigravity CLI (<code>agy</code>) require 64-bit architectures (<code>arm64</code> or <code>amd64</code>). Virtually all modern Android phones and tablets since 2018 run 64-bit <code>arm64-v8a</code>.</p>
       </details>
       <details>
-        <summary>Does the bundled Ubuntu 24.04 stay static or receive updates?</summary>
-        <p>The bundled <code>ubuntu-rootfs.bin</code> (~29 MB) is only used on first boot for fast offline extraction. Once unpacked, it is a live Ubuntu 24.04 LTS APT installation connected to Canonical&apos;s official <code>ports.ubuntu.com</code> repos (supported through 2029). Run <code>pkg upgrade</code> anytime for Ubuntu package &amp; security updates — updating the BroCode Linux APK keeps your container and <code>/home/bro</code> intact.</p>
+        <summary>How is Ubuntu 24.04 downloaded, verified, and updated?</summary>
+        <p>On first launch, BroCode Linux downloads Canonical&apos;s official <code>ubuntu-base-24.04.5-base-arm64.tar.gz</code> (~29 MB) from <code>cdimage.ubuntu.com</code>, verifies its pinned SHA-256 checksum, extracts it, and keeps the verified archive in Android&apos;s app cache so <strong>Reset Container</strong> works offline (and you can clear it anytime via Android&apos;s Clear Cache). Once unpacked, it is a live Ubuntu 24.04 LTS APT installation connected to Canonical&apos;s official <code>ports.ubuntu.com</code> repos (supported through 2029) — run <code>pkg upgrade</code> anytime, and updating the BroCode Linux APK keeps your container and <code>/home/bro</code> intact.</p>
       </details>
       <details>
         <summary>How does zero-USB Wireless ADB work, and what about Android 10 or older?</summary>
-        <p>On Android 11–16, open <strong>&#8942; &rarr; Wireless ADB</strong>, tap <strong>PAIR</strong> once, and enter Android&apos;s 6-digit Wireless debugging code straight in BroCU&apos;s notification (even with Do Not Disturb on). BroCU restarts ADB onto a fixed port (e.g. <code>5556</code> or <code>5558</code>) and Android remembers your pairing across toggles, Wi-Fi switches, and reboots. On Android 8–10 without built-in Wireless debugging, plug into USB once and run <code>adb tcpip 5556</code> (or use <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> directly with zero ADB).</p>
+        <p>On Android 11–16, open <strong>&#8942; &rarr; Wireless ADB</strong>, tap <strong>PAIR</strong> once, and enter Android&apos;s 6-digit Wireless debugging code straight in BroCU&apos;s notification (even with Do Not Disturb on). BroCU restarts ADB onto a fixed port (default <code>5000</code>, customizable anywhere in <code>5000–6000</code> such as <code>5051</code>) and Android remembers your pairing across toggles, Wi-Fi switches, and reboots. On Android 8–10 without built-in Wireless debugging, plug into USB once and run <code>adb tcpip 5000</code> (or use <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> directly with zero ADB).</p>
       </details>
       <details>
         <summary>Can Ubuntu access my personal files in /sdcard automatically?</summary>
@@ -539,14 +539,14 @@ mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lo
         <div class="wallet-box">
           <span style="font-size:13.5px;color:var(--muted);"><strong>EVM / ERC20 / BEP20 (ETH / USDT / USDC):</strong></span>
           <code class="wallet-code" id="evm-addr">0x9d7fa4d4b1daad6464d64851fa021f49f6e54836</code>
-          <button class="copy-btn" type="button" onclick="navigator.clipboard.writeText('0x9d7fa4d4b1daad6464d64851fa021f49f6e54836');this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Address',1800);">Copy Address</button>
+          <button class="copy-btn" type="button" onclick="if(navigator.clipboard){navigator.clipboard.writeText('0x9d7fa4d4b1daad6464d64851fa021f49f6e54836').then(()=>{this.textContent='Copied!';setTimeout(()=>this.textContent='Copy Address',1800);}).catch(()=>{this.textContent='Select & Copy';});}else{this.textContent='Select & Copy';}">Copy Address</button>
         </div>
       </div>
     </section>
 
     <footer>
-      <p>&copy; 2026 BroCode Linux Authors. Open-source under Apache-2.0 at <a href="https://github.com/localhost-server/brocode-linux">github.com/localhost-server/brocode-linux</a>.</p>
-      <p style="margin-top:6px;font-size:12px;">Ubuntu&reg; is a registered trademark of Canonical Ltd. Google&reg; and Antigravity are trademarks of Google LLC. BroCode Linux is an independent open-source project.</p>
+      <p>&copy; 2026 BroCode Linux Authors. Source licensed under Apache-2.0 (APK bundles GPLv2/LGPLv3 PRoot/BusyBox/talloc — see THIRD_PARTY_NOTICES.md) at <a href="https://github.com/localhost-server/brocode-linux">github.com/localhost-server/brocode-linux</a>.</p>
+      <p style="margin-top:6px;font-size:12px;">Ubuntu&reg; is a registered trademark of Canonical Ltd. Google&reg; and Antigravity are trademarks of Google LLC. BroCode Linux is an independent open-source project not affiliated with or endorsed by Canonical Ltd. or Google LLC.</p>
     </footer>
   </div>
 </body>

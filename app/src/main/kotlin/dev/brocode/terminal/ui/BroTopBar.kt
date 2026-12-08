@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,7 +51,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -155,8 +156,9 @@ internal fun BroTopBar(
                     prevTabCount = tabs.size
                 }
             }
-            LaunchedEffect(pendingScrollToEnd, tabScrollState.maxValue) {
+            LaunchedEffect(pendingScrollToEnd, tabs.size, tabScrollState.maxValue) {
                 if (pendingScrollToEnd) {
+                    delay(32L)
                     tabScrollState.animateScrollTo(tabScrollState.maxValue)
                     pendingScrollToEnd = false
                 }
@@ -182,8 +184,8 @@ internal fun BroTopBar(
                                 Row(
                                     modifier = Modifier
                                         .zIndex(if (isDragging) 2f else 0f)
-                                        .onGloballyPositioned { coords ->
-                                            tabWidthsPx[tab.id] = coords.size.width.toFloat()
+                                        .onSizeChanged { size ->
+                                            tabWidthsPx[tab.id] = size.width.toFloat()
                                         }
                                         .graphicsLayer {
                                             translationX = if (isDragging) dragOffsetX else 0f
@@ -315,16 +317,30 @@ internal fun BroTopBar(
                                         fontWeight = if (selected || isDragging) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                     if (selected && tabs.size > 1) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(
-                                            text = "×",
-                                            color = colors.uiText,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(
                                             modifier = Modifier
-                                                .clickable { TerminalHub.closeTab(tab.id) }
-                                                .padding(start = 4.dp, end = 2.dp)
-                                        )
+                                                .pointerInput(tab.id) {
+                                                    awaitEachGesture {
+                                                        val d = awaitFirstDown(requireUnconsumed = false)
+                                                        d.consume()
+                                                        val up = waitForUpOrCancellation()
+                                                        if (up != null) {
+                                                            up.consume()
+                                                            TerminalHub.closeTab(tab.id)
+                                                        }
+                                                    }
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "×",
+                                                color = colors.uiText,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -599,17 +615,7 @@ private fun BroOverflowMenuContent(
     )
     CompactMenuItem(onClick = {
         onDismiss()
-        Toast.makeText(context, "Backing up /home/bro to Downloads...", Toast.LENGTH_SHORT).show()
-        scope.launch {
-            val res = withContext(Dispatchers.IO) {
-                TerminalHub.getManager(context).backupHomeToDownloads()
-            }
-            val msg = res.fold(
-                onSuccess = { "Saved /sdcard/Download/$it" },
-                onFailure = { "Backup failed: ${it.message}" }
-            )
-            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-        }
+        TerminalHub.runBackupHomeToDownloads(context)
     }) {
         Text("Backup ~/bro", color = colors.uiText, fontSize = 13.sp, fontWeight = FontWeight.Medium)
     }

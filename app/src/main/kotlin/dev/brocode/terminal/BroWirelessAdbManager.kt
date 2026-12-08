@@ -28,7 +28,10 @@ object BroWirelessAdbManager {
     private const val PREFS_NAME = "brocu_prefs"
     private const val KEY_TARGET_PORT = "wadb_target_port"
     private const val KEY_PAIRED = "wadb_paired"
-    private const val DEFAULT_TARGET_PORT = 5556
+    private const val DEFAULT_TARGET_PORT = 5000
+    private const val ADB_SERVER_PORT = 5037
+    private const val DETECT_PORT_MIN = 5000
+    private const val DETECT_PORT_MAX = 6000
 
     private const val SERVICE_PAIRING = "_adb-tls-pairing._tcp."
     private const val SERVICE_CONNECT = "_adb-tls-connect._tcp."
@@ -133,15 +136,42 @@ object BroWirelessAdbManager {
         refreshStatus(context)
     }
 
-    private fun isPortOpen(port: Int): Boolean {
+    private fun isPortOpen(port: Int, host: String = "127.0.0.1", timeoutMs: Int = 200): Boolean {
         return try {
             Socket().use { s ->
-                s.connect(InetSocketAddress("127.0.0.1", port), 200)
+                s.connect(InetSocketAddress(host, port), timeoutMs)
                 true
             }
         } catch (_: Throwable) {
             false
         }
+    }
+
+    private fun detectOpenFixedAdbPort(target: Int, prevActive: Int?, wifiIp: String?): Int? {
+        // Probe loopback first (fast <1ms ECONNREFUSED, immune to Wi-Fi/VPN SYN drops)
+        val probeHost = "127.0.0.1"
+        val quickCandidates = buildList {
+            add(target)
+            if (prevActive != null && prevActive != target) add(prevActive)
+            add(5000)
+            for (p in 5555..5560) add(p)
+        }.distinct().filter { it != ADB_SERVER_PORT }
+
+        for (p in quickCandidates) {
+            if (isPortOpen(p, host = probeHost, timeoutMs = 80)) return p
+        }
+        if (wifiIp != null && wifiIp != "127.0.0.1") {
+            for (p in quickCandidates) {
+                if (isPortOpen(p, host = wifiIp, timeoutMs = 80)) return p
+            }
+        }
+        // Only sweep 5000..6000 when local pairing key exists, preventing random dev servers from false-matching
+        if (!_paired.value) return null
+        for (p in DETECT_PORT_MIN..DETECT_PORT_MAX) {
+            if (p == ADB_SERVER_PORT || p in quickCandidates) continue
+            if (isPortOpen(p, host = probeHost, timeoutMs = 15)) return p
+        }
+        return null
     }
 
     private fun getAllLocalIpv4s(): Set<String> {
@@ -180,11 +210,7 @@ object BroWirelessAdbManager {
             val ip = BroSshManager.detectLocalLanIp()
             val target = _targetPort.value
             val prevActive = _activeFixedPort.value
-            val openPort = when {
-                isPortOpen(target) -> target
-                prevActive != null && prevActive != target && isPortOpen(prevActive) -> prevActive
-                else -> null
-            }
+            val openPort = detectOpenFixedAdbPort(target, prevActive, ip)
             _wifiIp.value = ip
             _activeFixedPort.value = openPort
             _fixedPortOpen.value = openPort != null

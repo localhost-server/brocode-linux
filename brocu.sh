@@ -240,7 +240,7 @@ def get_arp_hosts(local_ips, subnets):
                     add_ip(m_ip.group(1))
     return hosts
 
-def probe_targets_nonblocking(targets, timeout=0.22, batch_size=256, collect_refused=False):
+def probe_targets_nonblocking(targets, timeout=0.22, batch_size=96, collect_refused=False):
     open_list = []
     refused_hosts = set()
     for i in range(0, len(targets), batch_size):
@@ -825,17 +825,18 @@ sys.exit(int(data.get("exitCode", 1)))
     if [ ! -f "$HOME/.ssh/id_ed25519.pub" ]; then
       ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" >/dev/null
     fi
-    PUBKEY="$(cat "$HOME/.ssh/id_ed25519.pub")"
+    PUBKEY="$(cat "$HOME/.ssh/id_ed25519.pub" | tr -d '\r\n')"
+    PUBKEY_B64="$(printf '%s' "$PUBKEY" | base64 | tr -d '\r\n')"
 
     BROCODE_ADB_SERIAL="$SERIAL" BROCODE_BRIDGE_PORT="$BRIDGE_PORT" "$0" exec "
       if [ ! -x /usr/sbin/sshd ]; then
         sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server
       fi
-      # Unlock 'bro' in /etc/shadow ('*' = no password allowed, permits key-only SSH when UsePAM=no)
-      sudo usermod -p '*' bro 2>/dev/null || true
       mkdir -p ~/.ssh && chmod 700 ~/.ssh
       [ -f ~/.ssh/brocu_host_ed25519_key ] || ssh-keygen -t ed25519 -N '' -f ~/.ssh/brocu_host_ed25519_key >/dev/null
-      grep -qxF '${PUBKEY}' ~/.ssh/authorized_keys 2>/dev/null || echo '${PUBKEY}' >> ~/.ssh/authorized_keys
+      PK=\$(printf '%s' '${PUBKEY_B64}' | base64 -d)
+      touch ~/.ssh/authorized_keys
+      grep -qxF \"\$PK\" ~/.ssh/authorized_keys 2>/dev/null || printf '%s\n' \"\$PK\" >> ~/.ssh/authorized_keys
       chmod 600 ~/.ssh/authorized_keys
       cat > ~/.ssh/sshd_brocu_config <<'EOF'
 Port 8022

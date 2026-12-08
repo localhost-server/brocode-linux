@@ -96,6 +96,7 @@ internal fun createTerminalViewClient(
         override fun onEmulatorSet() {
             view.setTerminalCursorBlinkerRate(500)
             view.setTerminalCursorBlinkerState(true, true)
+            view.currentSession?.let { TerminalHub.onSessionEmulatorReady(it) }
         }
 
         override fun logError(tag: String?, message: String?) {}

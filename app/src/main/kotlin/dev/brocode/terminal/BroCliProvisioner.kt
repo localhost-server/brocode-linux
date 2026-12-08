@@ -37,28 +37,31 @@ object BroCliProvisioner {
               BODY="${'$'}{3:-}"
               if command -v curl >/dev/null 2>&1; then
                 if [ "${'$'}METHOD" = "POST" ]; then
-                  printf '%s' "${'$'}BODY" | curl -fsS -X POST -H "Content-Type: text/plain; charset=utf-8" --data-binary @- "http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}${'$'}ENDPOINT"
+                  printf '%s' "${'$'}BODY" | curl -sS -X POST -H "X-BroCode-Client: cli" -H "Content-Type: text/plain; charset=utf-8" --data-binary @- "http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}${'$'}ENDPOINT"
                 else
-                  curl -fsS "http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}${'$'}ENDPOINT"
+                  curl -sS -H "X-BroCode-Client: cli" "http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}${'$'}ENDPOINT"
                 fi
               elif command -v python3 >/dev/null 2>&1; then
                 python3 - "${'$'}METHOD" "${'$'}ENDPOINT" "${'$'}BODY" <<'PY'
-            import sys, urllib.request
+            import sys, urllib.request, urllib.error
             method, ep, body = sys.argv[1], sys.argv[2], sys.argv[3].encode('utf-8')
             req = urllib.request.Request(
                 f"http://127.0.0.1:${BroCodeLinuxService.BRIDGE_PORT}{ep}",
                 data=body if method == "POST" else None,
                 method=method,
-                headers={"Content-Type": "text/plain; charset=utf-8"}
+                headers={"Content-Type": "text/plain; charset=utf-8", "X-BroCode-Client": "cli"}
             )
-            with urllib.request.urlopen(req, timeout=15) as r:
-                sys.stdout.write(r.read().decode('utf-8'))
+            try:
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    sys.stdout.write(r.read().decode('utf-8', 'replace'))
+            except urllib.error.HTTPError as e:
+                sys.stdout.write(e.read().decode('utf-8', 'replace'))
             PY
               else
-                /bin/bash -c '
+                LC_ALL=C /bin/bash -c '
                   exec 3<>/dev/tcp/127.0.0.1/${BroCodeLinuxService.BRIDGE_PORT}
                   LEN=${'$'}{#3}
-                  printf "%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" "${'$'}1" "${'$'}2" "${'$'}LEN" "${'$'}3" >&3
+                  printf "%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nX-BroCode-Client: cli\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" "${'$'}1" "${'$'}2" "${'$'}LEN" "${'$'}3" >&3
                   sed "1,/^\r$/d" <&3
                 ' _ "${'$'}METHOD" "${'$'}ENDPOINT" "${'$'}BODY"
               fi
@@ -134,22 +137,20 @@ object BroCliProvisioner {
               esac
             done
             if [ "${'$'}REC" = "1" ]; then
-              CUR_PWD="${'$'}(pwd -P 2>/dev/null || pwd)"
-              if [ "${'$'}CUR_PWD" = "/" ]; then
-                for arg in "${'$'}@"; do
-                  case "${'$'}arg" in
-                    -*) ;;
-                    /|bin|etc|home|lib|opt|root|sdcard|storage|usr|var)
-                      echo "brocu-rm: refused recursive delete from '/' (${'$'}arg). Target a specific path instead." >&2
-                      exit 1
-                      ;;
-                  esac
-                done
-              fi
+              END_OPTS=0
               for arg in "${'$'}@"; do
-                case "${'$'}arg" in
-                  /|/sdcard|/sdcard/|/storage/emulated/0|/storage/emulated/0/|*/storage/shared|*/storage/shared/)
-                    echo "brocu-rm: refused recursive delete of root or Android shared storage (${'$'}arg)." >&2
+                if [ "${'$'}END_OPTS" = "0" ]; then
+                  case "${'$'}arg" in
+                    --) END_OPTS=1; continue ;;
+                    -*) continue ;;
+                  esac
+                fi
+                CANON="${'$'}(realpath -m "${'$'}arg" 2>/dev/null || echo "${'$'}arg")"
+                CANON_NO_SLASH="${'$'}{CANON%/}"
+                [ -z "${'$'}CANON_NO_SLASH" ] && CANON_NO_SLASH="/"
+                case "${'$'}CANON_NO_SLASH" in
+                  /|/bin|/etc|/home|/lib|/opt|/root|/usr|/var|/sdcard|/storage|/storage/emulated|/storage/emulated/0|/sdcard/Download|/sdcard/DCIM|/sdcard/Documents|/sdcard/Pictures|/sdcard/Movies|/sdcard/Music|/home/bro/storage|/home/bro/storage/*)
+                    echo "brocu-rm: refused recursive delete of protected system or shared storage root (${'$'}arg -> ${'$'}CANON_NO_SLASH)." >&2
                     exit 1
                     ;;
                 esac
@@ -256,7 +257,7 @@ object BroCliProvisioner {
             while [ "${'$'}#" -gt 0 ]; do
               case "${'$'}1" in
                 -h|--help) echo "Usage: bro-toast <message>  (or pipe via stdin)"; exit 0 ;;
-                -b|-c|-g) shift 2 ;;
+                -b|-c|-g) [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                 -s) shift ;;
                 *) break ;;
               esac
@@ -286,9 +287,9 @@ object BroCliProvisioner {
             while [ "${'$'}#" -gt 0 ]; do
               case "${'$'}1" in
                 -h|--help) echo "Usage: bro-notification [-t|--title <title>] [-c|--content <text>] [text]"; exit 0 ;;
-                -t|--title) TITLE="${'$'}2"; shift 2 ;;
-                -c|--content) CONTENT="${'$'}2"; shift 2 ;;
-                --id|-i) shift 2 ;;
+                -t|--title) TITLE="${'$'}{2:-}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                -c|--content) CONTENT="${'$'}{2:-}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                --id|-i) [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                 *) CONTENT="${'$'}*"; break ;;
               esac
             done
@@ -313,7 +314,7 @@ object BroCliProvisioner {
             while [ "${'$'}#" -gt 0 ]; do
               case "${'$'}1" in
                 -h|--help) echo "Usage: bro-vibrate [-d|--duration <ms>] | [ms]  (default 250, range 10..5000)"; exit 0 ;;
-                -d|--duration) DUR="${'$'}2"; shift 2 ;;
+                -d|--duration) DUR="${'$'}{2:-250}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                 -f|--force) shift ;;
                 [0-9]*) DUR="${'$'}1"; shift ;;
                 *) shift ;;
@@ -362,7 +363,7 @@ object BroCliProvisioner {
             while [ "${'$'}#" -gt 0 ]; do
               case "${'$'}1" in
                 -h|--help) echo "Usage: bro-share <text-or-file>  (or pipe via stdin)"; exit 0 ;;
-                -a|-c|-t) shift 2 ;;
+                -a|-c|-t) [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                 -d) shift ;;
                 *) break ;;
               esac
@@ -575,7 +576,7 @@ object BroCliProvisioner {
                   echo "Usage: bro-native exec <busybox-cmd> [args...]" >&2
                   exit 1
                 fi
-                python3 -c 'import json,sys,urllib.request; payload=json.dumps({"cwd":sys.argv[1],"args":sys.argv[2:]}).encode(); req=urllib.request.Request("http://127.0.0.1:14321/api/compute/exec",data=payload,method="POST"); res=json.loads(urllib.request.urlopen(req,timeout=130).read().decode()); sys.stdout.write(res.get("stdout","")); sys.stderr.write(res.get("stderr","")); sys.exit(int(res.get("exitCode",1)))' "${'$'}PWD" "${'$'}@"
+                python3 -c 'import json,sys,urllib.request; payload=json.dumps({"cwd":sys.argv[1],"args":sys.argv[2:]}).encode(); req=urllib.request.Request("http://127.0.0.1:14321/api/compute/exec",data=payload,method="POST",headers={"Content-Type":"application/json","X-BroCode-Client":"cli"}); res=json.loads(urllib.request.urlopen(req,timeout=130).read().decode()); sys.stdout.write(res.get("stdout","")); sys.stderr.write(res.get("stderr","")); sys.exit(int(res.get("exitCode",1)))' "${'$'}PWD" "${'$'}@"
                 ;;
               *)
                 echo "Usage: bro-native <info | matmul [N] [threads] [iters] | fsbench [dir] [--hash] | exec <cmd...>>"
@@ -609,9 +610,9 @@ object BroCliProvisioner {
                 JSON_OUT=0
                 while [ "${'$'}#" -gt 0 ]; do
                   case "${'$'}1" in
-                    --samples|-n) SAMPLES="${'$'}{2:-1}"; shift 2 ;;
-                    --delay|-d) DELAY="${'$'}{2:-ui}"; shift 2 ;;
-                    --timeout|-t) TIMEOUT="${'$'}{2:-2000}"; shift 2 ;;
+                    --samples|-n) SAMPLES="${'$'}{2:-1}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --delay|-d) DELAY="${'$'}{2:-ui}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --timeout|-t) TIMEOUT="${'$'}{2:-2000}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                     --json) JSON_OUT=1; shift ;;
                     *) SENSOR="${'$'}1"; shift ;;
                   esac
@@ -632,9 +633,9 @@ object BroCliProvisioner {
                 DUR="15"
                 while [ "${'$'}#" -gt 0 ]; do
                   case "${'$'}1" in
-                    --delay|-d) DELAY="${'$'}{2:-ui}"; shift 2 ;;
-                    --samples|-n) SAMPLES="${'$'}{2:-0}"; shift 2 ;;
-                    --duration|-t) DUR="${'$'}{2:-15}"; shift 2 ;;
+                    --delay|-d) DELAY="${'$'}{2:-ui}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --samples|-n) SAMPLES="${'$'}{2:-0}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --duration|-t) DUR="${'$'}{2:-15}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                     *) shift ;;
                   esac
                 done
@@ -678,11 +679,11 @@ object BroCliProvisioner {
                 QUALITY="90"
                 while [ "${'$'}#" -gt 0 ]; do
                   case "${'$'}1" in
-                    --id) CAM_ID="${'$'}{2:-}"; shift 2 ;;
-                    --facing) FACING="${'$'}{2:-}"; shift 2 ;;
-                    --width|-w) WIDTH="${'$'}{2:-1280}"; shift 2 ;;
-                    --flash) FLASH="${'$'}{2:-off}"; shift 2 ;;
-                    --quality|-q) QUALITY="${'$'}{2:-90}"; shift 2 ;;
+                    --id) CAM_ID="${'$'}{2:-}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --facing) FACING="${'$'}{2:-}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --width|-w) WIDTH="${'$'}{2:-1280}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --flash) FLASH="${'$'}{2:-off}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                    --quality|-q) QUALITY="${'$'}{2:-90}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                     *) [ -z "${'$'}OUT_FILE" ] && OUT_FILE="${'$'}1"; shift ;;
                   esac
                 done
@@ -718,8 +719,8 @@ object BroCliProvisioner {
             TIMEOUT="8"
             while [ "${'$'}#" -gt 0 ]; do
               case "${'$'}1" in
-                --provider|-p) PROVIDER="${'$'}{2:-auto}"; shift 2 ;;
-                --timeout|-t) TIMEOUT="${'$'}{2:-8}"; shift 2 ;;
+                --provider|-p) PROVIDER="${'$'}{2:-auto}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
+                --timeout|-t) TIMEOUT="${'$'}{2:-8}"; [ "${'$'}#" -ge 2 ] && shift 2 || shift ;;
                 -h|--help) echo "Usage: bro-location [--provider auto|gps|network|fused] [--timeout 8] | grant"; exit 0 ;;
                 *) shift ;;
               esac

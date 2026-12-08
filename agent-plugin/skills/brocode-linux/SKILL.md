@@ -11,16 +11,16 @@ description: >-
 
 # BroCode Linux — PC-to-Android Remote Build & Control Guide
 
-BroCode Linux devices expose an ARM64 Ubuntu 24.04.5 LTS userland bridged to native Android hardware over USB ADB, Wireless ADB, or Wi-Fi LAN HTTP (`:14321`). The bundled **`brocode`** MCP server gives you native callable tools with automatic device discovery and zero manual port-forwarding.
+BroCode Linux devices expose an ARM64 Ubuntu 24.04.5 LTS userland bridged to native Android hardware over USB ADB or Wireless ADB (default port `5000`, forwarding `127.0.0.1:14321`). The bundled **`brocode`** MCP server gives you native callable tools with automatic device discovery and zero manual port-forwarding.
 
 ## 1. Discovering & Selecting Devices
 
 Always call `brocode_list_devices` first when targeting a device for the first time in a conversation:
-- Pass `{}` for instant discovery over USB/Wireless ADB and cached LAN IPs.
-- Pass `{"scan_lan": true}` if a device isn't listed (sweeps the local `/24` subnet for `:14321` bridges and reconnects Wireless ADB ports).
+- Pass `{}` for instant discovery over USB/Wireless ADB.
+- Pass `{"scan_lan": true}` if a device isn't listed (sweeps the local `/24` subnet for Wireless ADB ports `5000`, `5555–5560`, and cached/custom `5000–6000` ports and reconnects automatically).
 - Device `device` parameter accepts:
   - Friendly alias (e.g. `"oneplus"`, `"lenovo"`, `"pixel"`, `"samsung"`, `"xiaomi"`)
-  - Exact ADB serial (e.g. `"192.168.31.96:5556"`) or model substring
+  - Exact ADB serial (e.g. `"192.168.1.50:5000"`) or model substring
   - Omitted / `null` — automatically picks the user's configured default or the online device with the highest RAM/CPU count.
 
 ## 2. Offloading Builds & Cross-Compiling `linux/amd64` Binaries on Android
@@ -66,12 +66,12 @@ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc cargo build --
 and pass `"pull_artifacts": ["target/x86_64-unknown-linux-gnu/release/<bin>"]`.
 
 ### D. Native ARM64 / Python / Node / Test Suites
-Pass any standard build or test command (`pytest -n auto`, `npm run build`, `make -j$(nproc) CC=clang -O3`). `brocode_sync_and_build` automatically skips `.git`, `node_modules`, `build`, `target`, `.gradle`, and `__pycache__` during upload so syncs are fast.
+Pass any standard build or test command (`pytest -n auto`, `npm run build`, `make -j$(nproc) CC=clang -O3`). `brocode_sync_and_build` automatically skips `.git`, `node_modules`, `.gradle`, `build`, `target`, `dist`, `__pycache__`, `.pytest_cache`, `.venv`, `venv`, `.mypy_cache`, `.next`, `.nuxt`, and `.DS_Store` during upload so syncs are fast (explicit `brocode_push` uploads all files without sync excludes).
 
 ## 3. Persistent Interactive PTY Sessions vs. One-Shot Commands
 
 - **Persistent Stateful Shell (Recommended for multi-step workflows, venvs, REPLs, interactive prompts):**
-  1. `brocode_session_open` (`device: "oneplus"`, optional `initial_cwd`, optional `mirror_tab: true` so the user can watch live in a BroCU tab on Android) → returns `session_id`.
+  1. `brocode_session_open` (`device: "oneplus"`, optional `initial_cwd`, optional `mirror_tab: true` so the user can watch live in a BroCU tab on Android) → returns `sessionId`.
   2. `brocode_session_send` (`session_id`, `input: "cd /home/bro/proj && source .venv/bin/activate"`) → types into the same shell and returns clean ANSI-stripped output.
   3. Call `brocode_session_send` repeatedly (`pytest`, `python3`, interactive answers, or `ctrl_c: true` to interrupt) — `cwd`, env vars, and process state persist across every call.
   4. For long-running commands, pass `wait_ms: 0` or poll progress with `brocode_session_read` (`mode: "delta"` or `mode: "tail"`).

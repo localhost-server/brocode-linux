@@ -8,6 +8,9 @@ import android.util.Log
 import com.termux.terminal.TerminalSession
 import com.termux.terminal.TerminalSessionClient
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -27,6 +30,11 @@ class UbuntuContainerManager(private val context: Context) {
         private const val READY_MARKER = ".ubuntu_24_04_5_ready_v1"
         private const val USER_BRO_MARKER = ".bro_user_ready_v2"
         private const val STORAGE_LINKED_MARKER = ".storage_linked_enabled"
+        private const val ROOTFS_ARCHIVE_NAME = "ubuntu-base-24.04.5-base-arm64.tar.gz"
+        private const val ROOTFS_SHA256 = "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2"
+        private val ROOTFS_URLS = listOf(
+            "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04.5/release/ubuntu-base-24.04.5-base-arm64.tar.gz",
+        )
         const val DEFAULT_USER = "bro"
         const val DEFAULT_HOME = "/home/bro"
     }
@@ -131,17 +139,10 @@ class UbuntuContainerManager(private val context: Context) {
 
         val marker = File(supportDir, READY_MARKER)
         if (!marker.exists() || !File(rootfsDir, "usr/bin/env").exists()) {
-            onProgress("Staging Ubuntu 24.04.5 LTS ARM64 archive...")
-            val stagedTar = File(supportDir, "ubuntu-rootfs.tar.gz")
-            context.assets.open("ubuntu-rootfs.bin").use { input ->
-                stagedTar.outputStream().use { output ->
-                    input.copyTo(output, bufferSize = 128 * 1024)
-                }
-            }
+            val cachedTar = obtainVerifiedRootfsArchive(onProgress)
 
             onProgress("Extracting Ubuntu 24.04.5 LTS inside PRoot (~5s)...")
-            extractRootfsInProot(stagedTar)
-            stagedTar.delete()
+            extractRootfsInProot(cachedTar)
 
             if (!File(rootfsDir, "usr/bin/env").exists()) {
                 throw IllegalStateException("Ubuntu rootfs extraction failed: /usr/bin/env missing")
@@ -243,14 +244,132 @@ class UbuntuContainerManager(private val context: Context) {
             env["PROOT_LOADER"] = loaderCandidate
             val proc = pb.redirectErrorStream(true).start()
             val done = proc.waitFor(5, TimeUnit.SECONDS)
-            done && proc.exitValue() == 0
+            if (!done) {
+                proc.destroyForcibly()
+                return false
+            }
+            proc.exitValue() == 0
         } catch (e: Exception) {
             Log.w(TAG, "PRoot probe failed for $prootCandidate: ${e.message}")
             false
         }
     }
 
+    private fun sha256FileHex(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buf = ByteArray(64 * 1024)
+            var read: Int
+            while (input.read(buf).also { read = it } != -1) {
+                digest.update(buf, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun obtainVerifiedRootfsArchive(onProgress: (String) -> Unit): File {
+        val cacheDir = context.cacheDir.apply { mkdirs() }
+        val cachedTar = File(cacheDir, ROOTFS_ARCHIVE_NAME)
+        if (cachedTar.isFile && cachedTar.length() > 10_000_000L) {
+            onProgress("Verifying cached Ubuntu 24.04.5 LTS archive...")
+            val existingSha = try {
+                sha256FileHex(cachedTar)
+            } catch (_: Throwable) {
+                ""
+            }
+            if (existingSha.equals(ROOTFS_SHA256, ignoreCase = true)) {
+                Log.i(TAG, "Reusing SHA-256 verified cached rootfs: ${cachedTar.absolutePath}")
+                return cachedTar
+            }
+            Log.w(TAG, "Cached rootfs SHA-256 mismatch ($existingSha); re-downloading")
+            cachedTar.delete()
+        }
+
+        val partFile = File(cacheDir, "$ROOTFS_ARCHIVE_NAME.part")
+        var lastError: String = "unknown network error"
+        for (urlStr in ROOTFS_URLS) {
+            partFile.delete()
+            try {
+                onProgress("Downloading Ubuntu 24.04.5 LTS ARM64 (~29 MB)...")
+                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = true
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "BroCodeLinux/0.1.0 (Android ARM64)")
+                }
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) {
+                        lastError = "HTTP $code from $urlStr"
+                        continue
+                    }
+                    val totalBytes = conn.contentLengthLong
+                    val maxRootfsBytes = 128L * 1024L * 1024L
+                    if (totalBytes > maxRootfsBytes) {
+                        lastError = "Archive exceeds max size ($totalBytes bytes)"
+                        continue
+                    }
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var downloaded = 0L
+                    var lastProgressMs = 0L
+
+                    conn.inputStream.use { input ->
+                        partFile.outputStream().use { output ->
+                            val buf = ByteArray(64 * 1024)
+                            var read: Int
+                            while (input.read(buf).also { read = it } != -1) {
+                                downloaded += read
+                                if (downloaded > maxRootfsBytes) {
+                                    throw IllegalStateException("Rootfs download exceeded 128 MB limit")
+                                }
+                                output.write(buf, 0, read)
+                                digest.update(buf, 0, read)
+                                val now = System.currentTimeMillis()
+                                if (now - lastProgressMs >= 250L) {
+                                    lastProgressMs = now
+                                    val dlMb = downloaded / (1024.0 * 1024.0)
+                                    if (totalBytes > 0L) {
+                                        val totMb = totalBytes / (1024.0 * 1024.0)
+                                        val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                        onProgress(String.format(Locale.US, "Downloading Ubuntu 24.04.5 LTS... %.1f / %.1f MB (%d%%)", dlMb, totMb, pct))
+                                    } else {
+                                        onProgress(String.format(Locale.US, "Downloading Ubuntu 24.04.5 LTS... %.1f MB", dlMb))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha.equals(ROOTFS_SHA256, ignoreCase = true)) {
+                        partFile.delete()
+                        lastError = "SHA-256 mismatch (got ${actualSha.take(12)})"
+                        Log.w(TAG, "Rootfs download checksum mismatch from $urlStr: $actualSha")
+                        continue
+                    }
+
+                    if (cachedTar.exists()) cachedTar.delete()
+                    if (!partFile.renameTo(cachedTar)) {
+                        partFile.copyTo(cachedTar, overwrite = true)
+                        partFile.delete()
+                    }
+                    Log.i(TAG, "Downloaded & SHA-256 verified Ubuntu 24.04.5 rootfs (${cachedTar.length()} bytes)")
+                    return cachedTar
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (t: Throwable) {
+                partFile.delete()
+                lastError = t.message ?: t.javaClass.simpleName
+                Log.w(TAG, "Rootfs download failed from $urlStr: $lastError")
+            }
+        }
+        throw IllegalStateException("Failed to download Ubuntu 24.04.5 LTS rootfs (check internet connection): $lastError")
+    }
+
     private fun extractRootfsInProot(stagedTar: File) {
+        val archiveDir = stagedTar.parentFile?.absolutePath ?: supportDir.absolutePath
         val pb = ProcessBuilder(
             activeProotBin,
             "--sysvipc",
@@ -262,12 +381,13 @@ class UbuntuContainerManager(private val context: Context) {
             "-b", "/proc",
             "-b", "/sys",
             "-b", "${supportDir.absolutePath}:/support/common",
+            "-b", "$archiveDir:/support/archive",
             "-b", "$nativeLibDir:$nativeLibDir",
             "-w", "/",
             busyboxBin,
             "tar",
             "-xzf",
-            "/support/common/${stagedTar.name}",
+            "/support/archive/${stagedTar.name}",
             "--exclude=dev/*",
             "--exclude=proc/*",
             "--exclude=sys/*",
@@ -287,6 +407,7 @@ class UbuntuContainerManager(private val context: Context) {
         val exit = proc.waitFor()
         if (exit != 0) {
             Log.e(TAG, "tar extraction exited with $exit: $output")
+            throw IllegalStateException("Ubuntu rootfs extraction failed (tar exit $exit): ${output.take(240)}")
         }
     }
 
@@ -565,11 +686,29 @@ class UbuntuContainerManager(private val context: Context) {
                 ?.maxByOrNull { it.lastModified() }
                 ?: throw IllegalStateException("No brocu-backup-*.tar.gz found in /sdcard/Download")
 
-            val stagedHostFile = File(rootfsDir, "tmp/${latest.name}")
+            val stagedHostFile = File(rootfsDir, "tmp/brocu-restore.tar.gz")
             try {
                 latest.copyTo(stagedHostFile, overwrite = true)
+                // Validate archive paths (reject absolute paths or '..' traversal) and unlink /sdcard symlinks pre-restore
+                val listRes = execCommand(
+                    command = "tar -tzf /tmp/brocu-restore.tar.gz",
+                    cwd = "/home/bro",
+                    timeoutSec = 60L,
+                    user = "root"
+                )
+                if (listRes.exitCode != 0) {
+                    throw IllegalStateException(listRes.stderr.ifBlank { "Invalid backup archive (tar -t exited ${listRes.exitCode})" })
+                }
+                val unsafeEntry = listRes.stdout.lineSequence().firstOrNull { line ->
+                    val entry = line.trim()
+                    entry.startsWith("/") || entry == ".." || entry.startsWith("../") || entry.contains("/../") || entry.endsWith("/..")
+                }
+                if (unsafeEntry != null) {
+                    throw IllegalStateException("Rejected unsafe archive path: $unsafeEntry")
+                }
+                unlinkStorageSymlinks()
                 val res = execCommand(
-                    command = "tar -xzf \"/tmp/${latest.name}\" -C /home/bro && chown -R bro:bro /home/bro",
+                    command = "tar --no-same-owner --exclude=./storage -xzf /tmp/brocu-restore.tar.gz -C /home/bro && chown -R bro:bro /home/bro",
                     cwd = "/home/bro",
                     timeoutSec = 300L,
                     user = "root"
@@ -733,11 +872,16 @@ class UbuntuContainerManager(private val context: Context) {
         keepBackground: Boolean = false,
         user: String = DEFAULT_USER,
     ): ExecResult {
+        val safeUser = when (user) {
+            "root", DEFAULT_USER -> user
+            else -> throw IllegalArgumentException("Unsupported container user: $user")
+        }
         val startMs = System.currentTimeMillis()
-        val cmdList = if (user == "root") {
+        val cmdList = if (safeUser == "root") {
             listOf(busyboxBin, "sh", launchScript.absolutePath, "/bin/bash", "-lc", command)
         } else {
-            val wrapped = "cd \"${cwd.replace("\"", "\\\"")}\" 2>/dev/null || true; $command"
+            val singleQuotedCwd = "'" + cwd.replace("'", "'\\''") + "'"
+            val wrapped = "cd $singleQuotedCwd 2>/dev/null || true; $command"
             listOf(
                 busyboxBin,
                 "sh",
@@ -746,7 +890,7 @@ class UbuntuContainerManager(private val context: Context) {
                 "-w",
                 "TERM,COLORTERM,LANG,TZ,BROCODE_ANDROID_REL,DEBIAN_FRONTEND",
                 "-",
-                user,
+                safeUser,
                 "-c",
                 wrapped
             )
@@ -792,7 +936,12 @@ class UbuntuContainerManager(private val context: Context) {
         outThread.start()
         errThread.start()
 
-        val finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+        val finished = if (keepBackground) {
+            proc.waitFor()
+            true
+        } else {
+            proc.waitFor(timeoutSec, TimeUnit.SECONDS)
+        }
         val exitCode = if (finished) {
             proc.exitValue()
         } else {

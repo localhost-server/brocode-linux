@@ -35,6 +35,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -162,6 +165,9 @@ internal fun FullScreenToggleChip(
 ) {
     Box(
         modifier = Modifier
+            .semantics {
+                contentDescription = if (isFullScreen) "Exit full screen" else "Enter full screen"
+            }
             .clip(RoundedCornerShape(5.dp))
             .background(if (isFullScreen && !transparentOnly) activeBgColor else chipBgColor)
             .border(
@@ -169,7 +175,7 @@ internal fun FullScreenToggleChip(
                 color = if (transparentOnly) Color.Transparent else borderColor,
                 shape = RoundedCornerShape(5.dp)
             )
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -261,19 +267,25 @@ internal fun RepeatableKeyChip(
             .pointerInput(Unit) {
                 coroutineScope {
                     awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         pressed = true
-                        currentOnTrigger()
+                        var repeated = false
                         val job = launch {
                             delay(340L)
+                            repeated = true
+                            currentOnTrigger()
                             while (true) {
-                                currentOnTrigger()
                                 delay(55L)
+                                currentOnTrigger()
                             }
                         }
-                        waitForUpOrCancellation()
+                        val up = waitForUpOrCancellation()
                         job.cancel()
                         pressed = false
+                        // Only trigger single press if gesture finished as an uncancelled UP (not a horizontal bar scroll)
+                        if (up != null && !up.isConsumed && !repeated && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                            currentOnTrigger()
+                        }
                     }
                 }
             }

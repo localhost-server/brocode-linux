@@ -32,7 +32,9 @@ import android.util.Size
 import androidx.core.content.ContextCompat
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -424,7 +426,8 @@ object BroSensorBridge {
         delayMode: String,
         maxSamples: Int,
         durationSec: Int,
-        out: OutputStream
+        out: OutputStream,
+        clientIn: InputStream? = null,
     ) {
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val targets = if (sm != null) resolveSensors(sm, query) else emptyList()
@@ -482,7 +485,21 @@ object BroSensorBridge {
                 listeners.add(listener)
                 sm.registerListener(listener, sensor, samplingPeriod, handler)
             }
+            val eofWatcher = if (clientIn != null) {
+                Thread {
+                    try {
+                        while (!closed.get()) {
+                            if (clientIn.read() == -1) break
+                        }
+                    } catch (_: Exception) {
+                    } finally {
+                        closed.set(true)
+                        done.countDown()
+                    }
+                }.apply { isDaemon = true; start() }
+            } else null
             done.await(limitMs, TimeUnit.MILLISECONDS)
+            eofWatcher?.interrupt()
         } finally {
             closed.set(true)
             for (l in listeners) {
@@ -793,7 +810,7 @@ object BroSensorBridge {
             .put("speedMps", loc.speed.toDouble())
             .put("bearingDeg", loc.bearing.toDouble())
             .put("timestampMs", loc.time)
-            .put("ageSec", String.format("%.1f", ageSec).toDouble())
+            .put("ageSec", String.format(Locale.US, "%.1f", ageSec).toDouble())
             .put("isFresh", isFresh)
     }
 

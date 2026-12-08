@@ -1,7 +1,28 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
 }
+
+val localProps = Properties().apply {
+  val f = rootProject.file("local.properties")
+  if (f.isFile) f.inputStream().use { load(it) }
+}
+val releaseKeystorePath: String? =
+  providers.environmentVariable("BROCODE_KEYSTORE_PATH").orNull ?: localProps.getProperty("brocode.keystore.path")
+val releaseKeystorePass: String? =
+  providers.environmentVariable("BROCODE_KEYSTORE_PASS").orNull ?: localProps.getProperty("brocode.keystore.pass")
+val releaseKeyAlias: String? =
+  providers.environmentVariable("BROCODE_KEY_ALIAS").orNull ?: localProps.getProperty("brocode.key.alias")
+val releaseKeyPass: String? =
+  providers.environmentVariable("BROCODE_KEY_PASS").orNull ?: localProps.getProperty("brocode.key.pass")
+val releaseKeystoreFile = releaseKeystorePath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
+val hasReleaseSigning = releaseKeystoreFile != null &&
+  releaseKeystoreFile.isFile &&
+  !releaseKeystorePass.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPass.isNullOrBlank()
 
 android {
   namespace = "dev.brocode.terminal"
@@ -19,10 +40,32 @@ android {
     }
   }
 
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = releaseKeystoreFile
+        storePassword = releaseKeystorePass
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPass
+      }
+    }
+  }
+
+  dependenciesInfo {
+    // Strip proprietary Google Play dependency block (0x504b4453) for F-Droid / IzzyOnDroid & reproducible builds
+    includeInApk = false
+    includeInBundle = false
+  }
+
   buildTypes {
     release {
       isMinifyEnabled = false
-      signingConfig = signingConfigs.getByName("debug")
+      vcsInfo {
+        include = false
+      }
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
@@ -46,7 +89,6 @@ android {
   packaging {
     jniLibs {
       useLegacyPackaging = true
-      keepDebugSymbols += "**/*.so"
     }
     resources {
       excludes += "/META-INF/{AL2.0,LGPL2.1}"
