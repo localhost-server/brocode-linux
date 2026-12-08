@@ -302,8 +302,8 @@
           <p>Automatically provisions <code>git</code>, <code>curl</code>, <code>python3</code>, timezone sync, Google Antigravity CLI, and a built-in global <code>brocode-android</code> plugin with your live auto-detected device profile (SoC, Vulkan GPU, cameras, sensors) so <code>agy</code> natively controls Android hardware on turn 1.</p>
         </div>
         <div class="card">
-          <h3>AMOLED Custom UI &amp; Multi-Tab (<code>BroCU</code>)</h3>
-          <p>Native <code>TerminalView</code> with on-demand immersive full screen, permanently visible <code>+</code> draggable tab bar with auto-scroll &amp; right-neighbor close focus, <strong>unlimited 2D HSV color pickers</strong> for Borders, UI Text, Terminal Text, Prompt (<code>bro@localhost</code>), &amp; Background, plus <strong><code>0%–100%</code> stepped transparency</strong> (<code>100%</code> = pure-text AMOLED mode).</p>
+          <h3>AMOLED Custom UI &amp; Persistent Tabs (<code>BroCU</code>)</h3>
+          <p>Native <code>TerminalView</code> with on-demand immersive full screen, permanently visible <code>+</code> draggable tab bar (<code>Tab</code>, disconnect-safe <code>BTab</code>, live <code>SSH</code>), <strong>unlimited 2D HSV color pickers</strong> for Borders, UI Text, Terminal Text, Prompt (<code>bro@localhost</code> / <code>bro@&lt;ip&gt;</code> over SSH), &amp; Background, plus <strong><code>0%–100%</code> stepped transparency</strong> (<code>100%</code> = pure-text AMOLED mode).</p>
         </div>
         <div class="card">
           <h3>Dynamic Device Sensors, Camera2 &amp; GPS</h3>
@@ -318,8 +318,8 @@
           <p>Bridge Linux scripts to Android over loopback: <code>bro-audio</code>, <code>bro-boost</code>, <code>bro-gpu</code>, <code>bro-native</code>, <code>bro-open</code>, <code>bro-clipboard-get/set</code>, <code>bro-volume</code>, <code>bro-tts-speak</code>, <code>bro-torch</code>, <code>bro-toast</code>, <code>bro-notification</code>, and <code>bro-wake-lock</code>.</p>
         </div>
         <div class="card">
-          <h3>Wi-Fi SSH, Zero-USB Wireless ADB &amp; PC Bridge</h3>
-          <p>Built-in <strong>Wi-Fi SSH (:8022)</strong> with live two-way <code>SSH1</code>/<code>SSH2</code> tab mirroring, <strong>Wireless ADB</strong> (Android 11+ notification pairing &amp; 1-tap <code>tcpip</code> port restart), opt-in <code>/sdcard</code> isolation, and auto-discovering <code>brocu.sh</code> (ports <code>5000–6000</code>).</p>
+          <h3>Wi-Fi SSH, Persistent Tabs, Wireless ADB &amp; Backups</h3>
+          <p>Built-in <strong>Wi-Fi SSH (:8022)</strong> with editable custom password, IP prompt (<code>bro@&lt;ip&gt;</code>), and live <code>SSH1</code> tabs, disconnect-safe <strong><code>BTab</code>/<code>Tab</code> PC reconnect</strong> (<code>--attach</code>), <strong>Wireless ADB</strong> (Android 11+ pairing &amp; port <code>5000</code>), and multi-core <strong><code>pigz</code></strong> <code>/home/bro</code> backups.</p>
         </div>
       </div>
     </section>
@@ -332,7 +332,7 @@
           <img src="assets/brocode-ssh-mirror.gif" alt="BroCode Linux Wi-Fi SSH Server and Live Two-Way SSH1 Tab Mirroring" loading="lazy" />
           <div class="sc-body">
             <h3>Wi-Fi SSH (:8022) &amp; Live Two-Way <code>SSH1</code> Tabs</h3>
-            <p>Flip <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> ON for instant password-protected OpenSSH on your LAN — no ADB needed. Interactive PC sessions stream two-way into cyan <code>SSH1</code>/<code>SSH2</code> tabs that stay open until you tap <code>&times;</code>.</p>
+            <p>Flip <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> ON for instant LAN OpenSSH with editable custom password — no ADB needed. Interactive sessions show <code>bro@&lt;ip&gt;:~$</code> and stream two-way into <code>SSH1</code>/<code>SSH2</code> tabs; closing <code>&times;</code> or toggling SSH OFF disconnects immediately.</p>
           </div>
         </div>
         <div class="showcase-card">
@@ -400,7 +400,7 @@
 
     <section id="agent-plugin">
       <h2>PC AI Agent Plugin (<code>agy</code> &amp; Claude Code)</h2>
-      <p class="sec-sub">Let Antigravity (<code>agy</code>) or Claude Code on your PC use your connected Android phones &amp; tablets natively — persistent PTY shells, <code>bro-boost</code> build offload (<code>linux/amd64</code> cross-compilation), file sync, and live hardware/GPU control via 12 pure-Python MCP tools.</p>
+      <p class="sec-sub">Let Antigravity (<code>agy</code>) or Claude Code on your PC use your connected Android phones &amp; tablets natively — disconnect-safe persistent <code>BTab</code>/<code>Tab</code> reconnect, <code>bro-boost</code> build offload (<code>linux/amd64</code> cross-compilation), file sync, and live hardware/GPU control via 13 pure-Python MCP tools.</p>
       <div class="features" style="margin-bottom:20px;">
         <div class="card">
           <h3>1. Zero-Effort Setup (Ask Your AI Agent)</h3>
@@ -409,7 +409,7 @@
         </div>
         <div class="card">
           <h3>2. One-Line Install &amp; <code>brocode</code> PC CLI</h3>
-          <p>Auto-detects installed <code>agy</code> and/or <code>claude</code>, installs the shared <code>brocode-linux</code> skill + 12-tool stdio MCP server + <code>~/.local/bin/brocode</code> CLI (or load directly via <code>claude --plugin-dir ./agent-plugin</code>). Pure Python 3 stdlib — zero pip installs.</p>
+          <p>Auto-detects installed <code>agy</code> and/or <code>claude</code>, installs the shared <code>brocode-linux</code> skill + 13-tool stdio MCP server + <code>~/.local/bin/brocode</code> CLI (or load directly via <code>claude --plugin-dir ./agent-plugin</code>). Pure Python 3 stdlib — zero pip installs.</p>
         </div>
       </div>
       <div class="card">
@@ -417,9 +417,11 @@
 git clone https://github.com/localhost-server/brocode-linux.git
 ./brocode-linux/agent-plugin/install.sh          # Auto-detect (or: --agy | --claude | --all | --cli-only)
 
-# Quick `brocode` PC CLI usage (same auto-discovery as the 12 brocode_* MCP tools):
+# Quick `brocode` PC CLI usage (same auto-discovery as the 13 brocode_* MCP tools):
 brocode devices                                  # Auto-discover Android devices (USB/Wireless ADB or LAN)
-brocode shell --tab                              # Interactive Ubuntu PTY (--tab mirrors live on Android)
+brocode shell --tab                              # Open a persistent Android BTab (survives PC disconnect)
+brocode tabs                                     # List open live Android tabs (Tab1, BTab1, ...)
+brocode shell --attach BTab1                     # Reconnect to the exact same running tab (or Tab1)
 brocode exec -d oneplus "bro-gpu info"           # Run a one-shot command on a specific device
 brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."</pre>
       </div>
@@ -434,8 +436,8 @@ brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin
           <p>Install the APK and grant <strong>Microphone</strong> &amp; <strong>Notifications</strong>. Tap the fullscreen icon at the far right of the extra-keys bar anytime for edge-to-edge full screen (swipe down from the top edge to reveal tabs). Open <strong>&#8942; &rarr; Audio (Mic &amp; Speakers)</strong> anytime to switch built-in, USB-C, or Bluetooth mics and speakers.</p>
         </div>
         <div class="card">
-          <h3>2. Wi-Fi SSH, Storage &amp; Backups</h3>
-          <p>Open <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> and flip the toggle ON to connect from any PC on the same Wi-Fi via <code>ssh -p 8022 bro@&lt;wifi-ip&gt;</code> with an auto-generated password. Enable <strong>Stream SSH to Tabs</strong> to auto-open live two-way <code>SSH1</code>/<code>SSH2</code> tabs mirroring each interactive PC session (staying open until you tap <code>&times;</code>), or toggle it OFF for background-only SSH. Enable <strong>&#8942; &rarr; Storage (/sdcard)</strong> anytime to mount shared files at <code>~/storage/*</code>.</p>
+          <h3>2. Wi-Fi SSH, Storage &amp; Multi-Core Backups</h3>
+          <p>Open <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> to connect via <code>ssh -p 8022 bro@&lt;wifi-ip&gt;</code> with an auto-generated or custom password (tap <strong>EDIT</strong>). SSH shells show <code>bro@&lt;wifi-ip&gt;:~$</code> and mirror two-way into <code>SSH1</code>/<code>SSH2</code> tabs; tapping <code>&times;</code> or toggling SSH OFF disconnects immediately. Use <strong>Backup / Restore</strong> for all-core <code>pigz</code> <code>.tar.gz</code> snapshots in <code>/sdcard/Download</code>.</p>
         </div>
         <div class="card">
           <h3>3. Zero-USB Wireless ADB &amp; PC Bridge (<code>brocu.sh</code>)</h3>
@@ -488,7 +490,8 @@ mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/lo
 # Commands (supports global flags before command: -s/--serial &lt;id&gt;, -p/--port &lt;port&gt;, --ports 5000-6000):
 ./brocu.sh scan                          # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)
 ./brocu.sh devices                       # List online ADB devices &amp; show which have BroCode Linux
-./brocu.sh shell [--tab]                 # Attach interactive Ubuntu PTY (--tab mirrors live on Android)
+./brocu.sh tabs                          # List open live Android BroCU tabs (Tab1, BTab1, ...)
+./brocu.sh shell [--tab | --attach TAB]  # Open persistent BTab (--tab) or reconnect to any open tab
 ./brocu.sh open                          # Wake/launch BroCode Linux on Android &amp; print bridge health
 ./brocu.sh status                        # Inspect hardware, RAM, disk, storage, audio bridge &amp; agy status
 ./brocu.sh -s &lt;id&gt; exec "uname -a"       # Run a Linux command inside Android Ubuntu (-s optional if 1 device)

@@ -51,7 +51,7 @@
   - Automatically installs `curl`, `git`, `python3`, `tzdata`, and `agy` on first launch, and bundles an auto-provisioned global `agy` plugin (`~/.gemini/config/plugins/brocode-android/`) with a live auto-detected device hardware profile (model, SoC, Vulkan GPU, cameras, sensors) + always-on rule & detailed skill so `agy` natively controls Android volume, flashlight, sensors, Camera2, location, audio routing, clipboard, and Vulkan GPU on turn 1.
 - **Immersive Multi-Tab Native Terminal UI (`BroCU`) with AMOLED Custom Styling:**
   - Embedded native `TerminalView` emulator with on-demand immersive full screen (tap the fullscreen toggle pinned on the rightmost end of the single-row extra-keys bar, and swipe down from the top edge in full screen to reveal tabs).
-  - Compact draggable multi-tab sessions (`Tab1`, `Tab2`, live `SSH1`/`SSH2`) with a **permanently visible `+` button** & auto-scroll, browser-style right-neighbor tab-close focus, active-tab-only `×` close protection, 7 dark color palettes, **unlimited 2D HSV color pickers** for Border, UI Text, Terminal Text, Prompt (`bro@localhost`), and Terminal Background, plus **`0%–100%` stepped transparency** (`100%` = pure-text AMOLED mode with zero borders/fills across tabs, `⋮` menu, extra keys, and popups).
+  - Compact draggable multi-tab sessions (`Tab1`, persistent `BTab1`, live `SSH1`/`SSH2`) with a **permanently visible `+` button** & auto-scroll, browser-style right-neighbor tab-close focus, active-tab-only `×` close protection, 7 dark color palettes, **unlimited 2D HSV color pickers** for Border, UI Text, Terminal Text, Prompt (`bro@localhost` locally / `bro@<wifi-ip>` over SSH), and Terminal Background, plus **`0%–100%` stepped transparency** (`100%` = pure-text AMOLED mode with zero borders/fills across tabs, `⋮` menu, extra keys, and popups).
   - Adjustable font size, Gboard suggestions/swipe toggle, URL picker, transcript sharing, and built-in GitHub release update check under **⋮ → About BroCU**.
 - **Dynamic Device Sensors, Camera2 Photo & GPS/Location Bridge (`bro-sensor`, `bro-camera`, `bro-location`, `bro-hardware`):**
   - Automatically discovers whatever hardware sensors (`SensorManager.TYPE_ALL` — accelerometer, gyroscope, magnetometer, light, proximity, barometer, gravity, rotation vectors, step counter, hinge angle, etc.), Camera2 lenses (`back`/`front`/ultrawide/telephoto), and location providers exist on your specific device.
@@ -62,10 +62,10 @@
   - Automatic all-core parallel defaults (`MAKEFLAGS`, `CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `OMP_NUM_THREADS`) plus `bro-boost <cmd>` to hold CPU/Wi-Fi wake locks during heavy builds (preventing Android Doze/screen-off throttling).
   - Bundles a 16 KB page-aligned native ARM64 JNI engine (`libbro_compute.so`) outside PRoot that directly accesses Android's `/system/lib64/libvulkan.so` with **zero root** — verified across **Qualcomm Adreno 830** (`351 GFLOP/s` tiled FP32 GEMM, `1.74 TFLOP/s` FMA) and **ARM Mali-G615 MC5** (`150 GFLOP/s` tiled FP32 GEMM, `2.10 TFLOP/s` FMA) alongside a zero-PRoot raw-syscall filesystem engine (`56×–103×` faster `stat()` tree scans).
 - **Wi-Fi SSH Server, Live Tab Mirroring, Zero-USB Wireless ADB & PC AI Agent Plugin (`agy` & Claude Code):**
-  - Built-in **⋮ → SSH Server (Wi-Fi)** ON/OFF toggle (`:8022`) with auto-generated password and **Stream SSH to Tabs** to auto-open live two-way `SSH1`/`SSH2` tabs mirroring interactive PC sessions (no ADB needed).
+  - Built-in **⋮ → SSH Server (Wi-Fi)** ON/OFF toggle (`:8022`) with editable custom/auto-generated password (`COPY · EDIT · NEW`), automatic connected-IP shell prompt (`bro@<wifi-ip>:~$`), active session disconnect on toggle OFF or tab `×` close, and **Stream SSH to Tabs** to auto-open live two-way `SSH1`/`SSH2` tabs (no ADB needed).
   - Built-in **⋮ → Wireless ADB** (Android 11+) with automatic mDNS port detection, inline notification pairing (works even in Do Not Disturb), and 1-tap `adb tcpip` fixed-port restart — zero USB cable required.
-  - Bundles a dual-compatible PC **AI Agent Plugin** ([`agent-plugin/`](agent-plugin/)) for both **Antigravity (`agy`)** and **Claude Code** plus the **`brocode`** PC CLI — exposing 12 native MCP tools for auto-discovery, persistent interactive PTY sessions, `bro-boost` build offload (`linux/amd64` cross-compilation), file push/pull, and Android hardware/GPU control.
-  - Keeps `/sdcard` isolated by default until you explicitly enable **Storage (`/sdcard`)** in the `⋮` menu, backed by a recursive-`rm` safety guard, 1-tap `/home/bro` `.tar.gz` backup/restore, and smart multi-device [`brocu.sh`](brocu.sh) with automatic LAN discovery (`scan`, ports `5000–6000`).
+  - Bundles a dual-compatible PC **AI Agent Plugin** ([`agent-plugin/`](agent-plugin/)) for both **Antigravity (`agy`)** and **Claude Code** plus the **`brocode`** PC CLI — exposing **13 native MCP tools** for auto-discovery, persistent disconnect-safe Android tabs (`BTab` & `Tab` via `bro-tab-broker` — reconnect anytime with `brocode tabs` / `brocode shell --attach <tab>`), `bro-boost` build offload (`linux/amd64` cross-compilation), file push/pull, and Android hardware/GPU control.
+  - Keeps `/sdcard` isolated by default until you explicitly enable **Storage (`/sdcard`)** in the `⋮` menu, backed by a recursive-`rm` safety guard, 1-tap multi-core **`pigz`** `/home/bro` `.tar.gz` backup/restore, and smart multi-device [`brocu.sh`](brocu.sh) with automatic LAN discovery (`scan`, ports `5000–6000`).
 
 ---
 
@@ -153,17 +153,17 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
    - Toggle **⋮ → Keyboard Suggestions** for Gboard swipe/autocorrect vs. raw char-by-char mode.
 5. **Wi-Fi SSH Server (No ADB Needed):**
    - Open **⋮ → SSH Server (Wi-Fi)** and flip the toggle **ON** to start OpenSSH on port `8022` over your local Wi-Fi.
-   - Copy the shown `ssh -p 8022 bro@<wifi-ip>` command and auto-generated password to connect from any PC on the same Wi-Fi (works with `ssh`, `scp`, and VS Code Remote-SSH; stops automatically when you exit BroCode Linux).
+   - Copy the shown `ssh -p 8022 bro@<wifi-ip>` command and use the auto-generated password — or tap **EDIT** to set your own custom password (4–64 chars). Connected SSH shells automatically show `bro@<wifi-ip>:~$` in the prompt so you never confuse remote vs. local tabs; toggling SSH Server **OFF** or closing an `SSH` tab (`×`) immediately disconnects that remote session.
    - Keep **Stream SSH to Tabs** enabled to automatically open live two-way **`SSH1` / `SSH2`** tabs on your Android screen mirroring each interactive PC SSH session (or turn it OFF to run SSH quietly in the background).
 6. **Zero-USB Wireless ADB (Android 11+):**
    - Open **⋮ → Wireless ADB** to pair once straight from BroCU's notification shade (no split-screen required, works even with Do Not Disturb on) and restart ADB onto a fixed TCP port (default `5000`, customizable anywhere in `5000–6000` such as `5051`) without ever plugging in a USB cable.
    - Once active, you can turn Android's **Wireless debugging** back OFF and your fixed port stays open until reboot. Android remembers the pairing across toggles, Wi-Fi changes, and reboots — after a reboot, just toggle Wireless debugging ON and tap **Restart Port**.
-7. **Storage & Backups:**
+7. **Storage & Multi-Core Backups (`pigz`):**
    - `/sdcard` is isolated by default. Enable **⋮ → Storage (`/sdcard`)** (or run `bro-setup-storage`) to mount shared storage under `~/storage/*`.
-   - Use **⋮ → Backup `~/bro`** / **Restore Backup** to save or restore `.tar.gz` snapshots in `/sdcard/Download`.
+   - Use **⋮ → Backup `/home/bro`** / **Restore Backup** to save or restore `.tar.gz` snapshots in `/sdcard/Download` using **all CPU cores (`pigz`)**.
 
 ### 2. AI Agent Plugin (`agy` & Claude Code) + `brocode` PC CLI
-Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover connected Android phones/tablets, hold persistent interactive Ubuntu PTY sessions, offload heavy builds or `linux/amd64` cross-compilations with `bro-boost`, sync files, and inspect Vulkan GPU/sensor hardware via **12 native MCP tools** (pure Python 3 stdlib — zero pip dependencies).
+Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover connected Android phones/tablets, open or reconnect to persistent Android tabs (`BTab` / `Tab`), offload heavy builds or `linux/amd64` cross-compilations with `bro-boost`, sync files, and inspect Vulkan GPU/sensor hardware via **13 native MCP tools** (pure Python 3 stdlib — zero pip dependencies).
 
 - **Fastest setup — ask your AI agent:**
   > *"Check `https://github.com/localhost-server/brocode-linux` and set up the BroCode Linux agent plugin on this PC."*
@@ -173,11 +173,13 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   ./brocode-linux/agent-plugin/install.sh          # Auto-detect (or pass: --agy | --claude | --all | --cli-only)
   ```
 - **Direct Claude Code plugin flag** (without running the installer): `claude --plugin-dir ./brocode-linux/agent-plugin`
-- **Included MCP tools (12):** `brocode_list_devices`, `brocode_exec`, `brocode_sync_and_build`, `brocode_push`, `brocode_pull`, `brocode_hardware`, `brocode_open_tab`, plus persistent interactive PTY tools (`brocode_session_open`, `brocode_session_send`, `brocode_session_read`, `brocode_session_list`, `brocode_session_close` with optional `mirror_tab=true`).
+- **Included MCP tools (13):** `brocode_list_devices`, `brocode_list_tabs`, `brocode_exec`, `brocode_sync_and_build`, `brocode_push`, `brocode_pull`, `brocode_hardware`, `brocode_open_tab`, plus persistent interactive PTY tools (`brocode_session_open` with `mirror_tab=true` or `attach_tab="BTab1"`, `brocode_session_send`, `brocode_session_read`, `brocode_session_list`, `brocode_session_close`).
 - **PC CLI quick examples:**
   ```bash
   brocode devices                         # Auto-discover phones & tablets (USB/Wireless ADB or LAN)
-  brocode shell --tab                     # Interactive Ubuntu PTY (--tab mirrors live on Android)
+  brocode shell --tab                     # Open a persistent Android BTab (survives PC disconnect)
+  brocode tabs                            # List open live Android tabs (Tab1, BTab1, ...)
+  brocode shell --attach BTab1            # Reconnect to the exact same running tab (even Tab1)
   brocode exec -d oneplus "bro-gpu info"  # Run a one-shot command on a specific device
   brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
   ```
@@ -203,7 +205,8 @@ mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-
 | :--- | :--- |
 | `./brocu.sh scan` | Auto-discover & connect Wireless ADB devices on Wi-Fi (mDNS + ports `5000–6000`) |
 | `./brocu.sh devices` | List online ADB devices and show which ones have BroCode Linux installed |
-| `./brocu.sh shell [--tab]` | Attach an interactive Ubuntu PTY shell inside your PC terminal (`--tab` mirrors live into a visible Android tab) |
+| `./brocu.sh tabs` | List open live Android BroCU tabs (`Tab1`, `BTab1`, ...) that can be reconnected |
+| `./brocu.sh shell [--tab \| --attach <tab>]` | Open a persistent `BTab` (`--tab`) or reconnect to any existing Android tab (`--attach BTab1` / `Tab1`) |
 | `./brocu.sh open` | Wake/launch the BroCode Linux app on Android and print bridge health status |
 | `./brocu.sh status` | Inspect Android hardware, free RAM/disk, storage state, audio bridge, and `agy` status (JSON) |
 | `./brocu.sh exec "<cmd>"` | Execute a Linux command inside Ubuntu on Android and stream stdout/stderr + exit code back to PC |

@@ -148,7 +148,7 @@ PY
 fi
 
 echo ""
-echo "BroCode Linux Agent Plugin installed! Open a new agy or Claude Code session to use all 12 brocode_* MCP tools."
+echo "BroCode Linux Agent Plugin installed! Open a new agy or Claude Code session to use all 13 brocode_* MCP tools."
 if [[ ":${PATH}:" != *":${BIN_DIR}:"* ]]; then
   echo "Tip: Add ${BIN_DIR} to your PATH to run 'brocode devices' from any shell."
 fi

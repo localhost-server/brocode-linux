@@ -70,12 +70,13 @@ Pass any standard build or test command (`pytest -n auto`, `npm run build`, `mak
 
 ## 3. Persistent Interactive PTY Sessions vs. One-Shot Commands
 
-- **Persistent Stateful Shell (Recommended for multi-step workflows, venvs, REPLs, interactive prompts):**
-  1. `brocode_session_open` (`device: "oneplus"`, optional `initial_cwd`, optional `mirror_tab: true` so the user can watch live in a BroCU tab on Android) → returns `sessionId`.
-  2. `brocode_session_send` (`session_id`, `input: "cd /home/bro/proj && source .venv/bin/activate"`) → types into the same shell and returns clean ANSI-stripped output.
-  3. Call `brocode_session_send` repeatedly (`pytest`, `python3`, interactive answers, or `ctrl_c: true` to interrupt) — `cwd`, env vars, and process state persist across every call.
-  4. For long-running commands, pass `wait_ms: 0` or poll progress with `brocode_session_read` (`mode: "delta"` or `mode: "tail"`).
-  5. Clean up with `brocode_session_close` (`session_id`) when finished.
+- **Persistent Stateful Shell & Tab Reconnect (Recommended for multi-step workflows, venvs, REPLs, interactive prompts):**
+  1. `brocode_list_tabs` (`device: "oneplus"`) → inspect open live Android tabs (`Tab1`, `BTab1`, ...).
+  2. `brocode_session_open` (`device: "oneplus"`, optional `initial_cwd`, `mirror_tab: true` to open a disconnect-safe Android `BTab`, or `attach_tab: "BTab1"` / `"Tab1"` / `"active"` to reconnect directly to an existing live tab) → returns `sessionId` (plus `tabLabel`/`tabId`).
+  3. `brocode_session_send` (`session_id`, `input: "cd /home/bro/proj && source .venv/bin/activate"`) → types into the same shell and returns clean ANSI-stripped output.
+  4. Call `brocode_session_send` repeatedly (`pytest`, `python3`, interactive answers, or `ctrl_c: true` to interrupt) — `cwd`, env vars, and process state persist across every call.
+  5. For long-running commands, pass `wait_ms: 0` or poll progress with `brocode_session_read` (`mode: "delta"` or `mode: "tail"`).
+  6. Clean up with `brocode_session_close` (`session_id`) when finished (detaches cleanly from `BTab`/`Tab` while keeping the Android tab alive!).
 - **One-shot stateless command:** `brocode_exec` (`command`, optional `device`, `cwd`, `boost`, `timeout_sec`).
 - **Background daemon:** Pass `keep_background: true` in `brocode_exec` so PRoot omits `--kill-on-exit`.
 - **File transfers:** Use `brocode_push` / `brocode_pull` (safe for large files via chunked compressed tar streaming, works even when ADB is offline).
@@ -98,4 +99,6 @@ If the user runs commands manually from their PC shell (when `scripts/brocode_cl
 - `brocode use oneplus` — set persistent default device
 - `brocode exec -d oneplus --boost "uname -a"` — run command
 - `brocode run -d oneplus --pull dist/app "GOOS=linux GOARCH=amd64 go build -o dist/app ."` — sync, build, and pull
-- `brocode shell -d oneplus --tab` — open a visible tab on Android
+- `brocode shell -d oneplus --tab` — open a persistent disconnect-safe `BTab` on Android
+- `brocode tabs -d oneplus` — list open live Android tabs (`Tab1`, `BTab1`, ...)
+- `brocode shell -d oneplus --attach BTab1` — reconnect to an existing Android tab (`BTab1`, `Tab1`, or `active`)
