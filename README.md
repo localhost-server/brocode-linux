@@ -12,7 +12,7 @@
 <p align="center">
   <a href="https://github.com/localhost-server/brocode-linux/releases/latest"><img src="https://img.shields.io/github/v/release/localhost-server/brocode-linux?style=flat-square&color=FF7A18" alt="Latest Release" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-blue?style=flat-square" alt="Apache-2.0 License" /></a>
-  <a href="https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/localhost-server/brocode-linux"><img src="https://img.shields.io/badge/Obtainium-1--Click%20Auto--Update-8b5cf6?style=flat-square" alt="Add to Obtainium" /></a>
+  <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Flocalhost-server%2Fbrocode-linux"><img src="https://img.shields.io/badge/Obtainium-1--Click%20Auto--Update-8b5cf6?style=flat-square" alt="Add to Obtainium" /></a>
   <a href="https://localhost-server.github.io/brocode-linux/"><img src="https://img.shields.io/badge/Docs-Website-22c55e?style=flat-square" alt="Official Website" /></a>
 </p>
 
@@ -34,7 +34,7 @@
 | **PC Bridge Script (`Linux / macOS / WSL`)** | [**Download `brocu.sh`**](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) | Standalone bash/Python PC bridge &bull; USB/Wireless ADB auto-discovery (`5000–6000`), PTY shell, tab mirror, exec &amp; key-auth SSH |
 | **SHA-256 Checksums** | [**`SHA256SUMS.txt`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt) | Verify integrity of official release APK |
 
-> **Auto-Updates on Android via [Obtainium](https://github.com/ImranR98/Obtainium):** Tap [**Add to Obtainium (1-Click)**](https://apps.obtainium.imranr.dev/redirect.html?r=obtainium://add/https://github.com/localhost-server/brocode-linux) or paste `https://github.com/localhost-server/brocode-linux` into Obtainium to receive automatic APK updates directly from GitHub Releases.
+> **Auto-Updates on Android via [Obtainium](https://github.com/ImranR98/Obtainium):** Tap [**Add to Obtainium (1-Click)**](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Flocalhost-server%2Fbrocode-linux) or paste `https://github.com/localhost-server/brocode-linux` into Obtainium to receive automatic APK updates directly from GitHub Releases.
 
 ---
 
