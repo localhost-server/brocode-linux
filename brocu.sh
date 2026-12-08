@@ -909,7 +909,8 @@ Environment:
 Commands:
   brocu.sh scan [--all]                Auto-discover & connect Wireless ADB devices on Wi-Fi (ports 5000-6000)
   brocu.sh devices                     List connected ADB devices and show which have BroCode Linux
-  brocu.sh shell [--tab]               Open interactive Ubuntu terminal (--tab mirrors live into an Android tab)
+  brocu.sh tabs                        List open live Android BroCU tabs (Tab1, BTab1, ...) for reconnect
+  brocu.sh shell [--tab | --attach T]  Open persistent BTab (--tab) or reconnect to an open tab (--attach BTab1)
   brocu.sh open                        Wake/open BroCode Linux app on Android & show status
   brocu.sh status                      Show Android hardware, RAM, disk, storage, audio & agy status
   brocu.sh exec "<cmd>"                Run a single Linux command inside Android Ubuntu from PC

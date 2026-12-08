@@ -1,6 +1,6 @@
 Initial v0.1.0 release of BroCode Linux (BroCU):
-- Compact ~8.2 MB APK with SHA-256 verified Ubuntu 24.04.5 LTS ARM64 download
-- Zero-root Vulkan 1.3 GPU compute (bro-gpu), native host engine (bro-native), and bro-boost
-- Native Android AudioRecord/AudioTrack bridge with speakerphone AEC & Bluetooth duplex
-- Dynamic sensors (bro-sensor), Camera2 (bro-camera), GPS (bro-location), and bro-* CLI
-- Wi-Fi SSH tab mirroring, Wireless ADB (default port 5000), draggable tabs & PC MCP plugin
+- Compact ~8.2 MB APK with SHA-256 verified Ubuntu 24.04.5 LTS ARM64 rootfs
+- Zero-root Vulkan 1.3 GPU (bro-gpu), bro-native, bro-boost & pigz backups
+- Native AudioRecord/AudioTrack bridge (speakerphone AEC & BT duplex)
+- Dynamic sensors, Camera2, GPS & bro-* hardware CLI
+- Wi-Fi SSH (custom pass, IP prompt), Wireless ADB (:5000), persistent BTab reconnect & 13-tool PC MCP plugin
