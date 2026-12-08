@@ -661,10 +661,18 @@ class UbuntuContainerManager(private val context: Context) {
             val outName = "brocu-backup-$stamp.tar.gz"
             val stagedHostFile = File(rootfsDir, "tmp/$outName")
             try {
+                val backupCmd = """
+                    if command -v pigz >/dev/null 2>&1; then
+                      CORES="${'$'}(nproc 2>/dev/null || echo 4)"
+                      tar -I "pigz -p ${'$'}CORES" -cf "/tmp/$outName" --exclude=./storage --exclude=./.cache -C /home/bro .
+                    else
+                      tar -czf "/tmp/$outName" --exclude=./storage --exclude=./.cache -C /home/bro .
+                    fi
+                """.trimIndent()
                 val res = execCommand(
-                    command = "tar -czf \"/tmp/$outName\" --exclude=./storage --exclude=./.cache -C /home/bro .",
+                    command = backupCmd,
                     cwd = "/home/bro",
-                    timeoutSec = 300L,
+                    timeoutSec = 600L,
                     user = "root"
                 )
                 if (res.exitCode != 0 || !stagedHostFile.exists()) {
@@ -693,10 +701,17 @@ class UbuntuContainerManager(private val context: Context) {
             try {
                 latest.copyTo(stagedHostFile, overwrite = true)
                 // Validate archive paths (reject absolute paths or '..' traversal) and unlink /sdcard symlinks pre-restore
+                val listCmd = """
+                    if command -v pigz >/dev/null 2>&1; then
+                      tar -I "pigz -d" -tf /tmp/brocu-restore.tar.gz
+                    else
+                      tar -tzf /tmp/brocu-restore.tar.gz
+                    fi
+                """.trimIndent()
                 val listRes = execCommand(
-                    command = "tar -tzf /tmp/brocu-restore.tar.gz",
+                    command = listCmd,
                     cwd = "/home/bro",
-                    timeoutSec = 60L,
+                    timeoutSec = 180L,
                     user = "root"
                 )
                 if (listRes.exitCode != 0) {
@@ -710,10 +725,17 @@ class UbuntuContainerManager(private val context: Context) {
                     throw IllegalStateException("Rejected unsafe archive path: $unsafeEntry")
                 }
                 unlinkStorageSymlinks()
+                val restoreCmd = """
+                    if command -v pigz >/dev/null 2>&1; then
+                      tar --no-same-owner --exclude=./storage -I "pigz -d" -xf /tmp/brocu-restore.tar.gz -C /home/bro && chown -R bro:bro /home/bro
+                    else
+                      tar --no-same-owner --exclude=./storage -xzf /tmp/brocu-restore.tar.gz -C /home/bro && chown -R bro:bro /home/bro
+                    fi
+                """.trimIndent()
                 val res = execCommand(
-                    command = "tar --no-same-owner --exclude=./storage -xzf /tmp/brocu-restore.tar.gz -C /home/bro && chown -R bro:bro /home/bro",
+                    command = restoreCmd,
                     cwd = "/home/bro",
-                    timeoutSec = 300L,
+                    timeoutSec = 600L,
                     user = "root"
                 )
                 if (res.exitCode != 0) {
@@ -745,7 +767,7 @@ class UbuntuContainerManager(private val context: Context) {
             export DEBIAN_FRONTEND=noninteractive
             export TZ="$tzId"
             echo "$tzId" > /etc/timezone
-            apt-get update && apt-get install -y --no-install-recommends tzdata sudo curl ca-certificates git python3 adb
+            apt-get update && apt-get install -y --no-install-recommends tzdata sudo curl ca-certificates git python3 adb pigz
             if [ -f "/usr/share/zoneinfo/$tzId" ]; then
               ln -sfn "/usr/share/zoneinfo/$tzId" /etc/localtime
             fi
