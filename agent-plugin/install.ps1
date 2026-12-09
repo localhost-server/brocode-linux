@@ -105,7 +105,14 @@ function Copy-PluginTree {
 
     # Patch installed mcp_config.json to use the verified Windows Python 3 executable instead of POSIX 'python3'
     $mcpCfgPath = Join-Path $staging "mcp_config.json"
-    & $PythonExe -c "import json, pathlib, sys; p=pathlib.Path(sys.argv[1]); d=json.loads(p.read_text(encoding='utf-8')); d['mcpServers']['brocode']['command']=sys.argv[2]; p.write_text(json.dumps(d, indent=2)+'\n', encoding='utf-8')" $mcpCfgPath $PythonExe
+    $pyMcpPatch = @'
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+d = json.loads(p.read_text(encoding='utf-8'))
+d['mcpServers']['brocode']['command'] = sys.argv[2]
+p.write_text(json.dumps(d, indent=2) + '\n', encoding='utf-8')
+'@
+    $pyMcpPatch | & $PythonExe - $mcpCfgPath $PythonExe
     if ($LASTEXITCODE -ne 0) { throw "Failed to update $mcpCfgPath" }
 
     if (Test-Path -LiteralPath $Dest) { Remove-Item -LiteralPath $Dest -Recurse -Force }
@@ -211,7 +218,7 @@ except Exception:
         pass
     raise
 '@
-        & $PythonExe -c $pyPatch $ClaudeJson $PythonExe $McpScript
+        $pyPatch | & $PythonExe - $ClaudeJson $PythonExe $McpScript
         if ($LASTEXITCODE -ne 0) { throw "Failed to register Claude MCP config in $ClaudeJson" }
         Write-Host "[claude] Registered user-scoped MCP server 'brocode' -> $ClaudeJson"
     }
