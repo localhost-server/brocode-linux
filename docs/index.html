@@ -386,9 +386,9 @@
               <td>Lightweight <code>~8.2 MB</code> <code>arm64-v8a</code> APK (PRoot + BusyBox + Vulkan + audio bridge; downloads SHA-256-verified Ubuntu 24.04.5 LTS on first launch; Obtainium supported)</td>
             </tr>
             <tr>
-              <td><strong>PC Bridge Script (Linux / macOS / WSL)</strong></td>
-              <td><a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><strong>brocu.sh</strong></a></td>
-              <td>Standalone PC &harr; Android bridge (USB/Wireless ADB auto-scan <code>5000–6000</code>, PTY shell, tab mirror, exec &amp; key-auth SSH)</td>
+              <td><strong>PC Bridge (Windows / Linux / macOS)</strong></td>
+              <td><a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><strong>brocu.sh</strong></a> &bull; <a href="https://github.com/localhost-server/brocode-linux/blob/main/brocu.ps1" target="_blank" rel="noopener"><strong>brocu.ps1</strong></a></td>
+              <td>Native PC &harr; Android bridge for Linux, macOS &amp; Windows 10/11 PowerShell (USB/Wireless ADB auto-scan <code>5000–6000</code>, VT100/PTY shell, tab mirror &amp; reconnect, exec &amp; key-auth SSH)</td>
             </tr>
             <tr>
               <td><strong>SHA-256 Checksums</strong></td>
@@ -422,7 +422,8 @@
       <div class="card">
 <pre># Install for Antigravity (agy), Claude Code, and the `brocode` PC CLI:
 git clone https://github.com/localhost-server/brocode-linux.git
-./brocode-linux/agent-plugin/install.sh          # Auto-detect (or: --agy | --claude | --all | --cli-only)
+./brocode-linux/agent-plugin/install.sh          # Linux / macOS (or: --agy | --claude | --all | --cli-only)
+.\brocode-linux\agent-plugin\install.ps1         # Windows PowerShell (native, no WSL; or: -Agy | -Claude | -All)
 
 # Quick `brocode` PC CLI usage (same auto-discovery as the 13 brocode_* MCP tools):
 brocode devices                                  # Auto-discover Android devices (USB/Wireless ADB or LAN)
@@ -447,8 +448,8 @@ brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin
           <p>Open <strong>&#8942; &rarr; SSH Server (Wi-Fi)</strong> to connect via <code>ssh -p 8022 bro@&lt;wifi-ip&gt;</code> with an auto-generated or custom password (tap <strong>EDIT</strong>). SSH shells show <code>bro@&lt;wifi-ip&gt;:~$</code> and mirror two-way into <code>SSH1</code>/<code>SSH2</code> tabs; tapping <code>&times;</code> or toggling SSH OFF disconnects immediately. Use <strong>Backup / Restore</strong> for all-core <code>pigz</code> <code>.tar.gz</code> snapshots in <code>/sdcard/Download</code>.</p>
         </div>
         <div class="card">
-          <h3>3. Zero-USB Wireless ADB &amp; PC Bridge (<code>brocu.sh</code>)</h3>
-          <p>On Android 11+, open <strong>&#8942; &rarr; Wireless ADB</strong> to pair once from the notification shade and restart ADB onto a fixed port (<code>5000–6000</code>) with no USB cable. On your PC, <a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><code>brocu.sh</code></a> auto-discovers IP changes over Wi-Fi (<code>scan</code>), filters for BroCode Linux with a multi-device picker, and supports interactive PTY shells, exec, screen capture, and key-auth OpenSSH.</p>
+          <h3>3. Zero-USB Wireless ADB &amp; PC Bridge (<code>brocu.sh</code> / <code>brocu.ps1</code>)</h3>
+          <p>On Android 11+, open <strong>&#8942; &rarr; Wireless ADB</strong> to pair once from the notification shade and restart ADB onto a fixed port (<code>5000–6000</code>) with no USB cable. On <strong>Windows, Linux, or macOS</strong>, <a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><code>brocu.sh</code></a> and <code>brocu.ps1</code> auto-discover IP changes over Wi-Fi (<code>scan</code>) and support interactive PTY/VT100 shells, tab reconnect, exec, screen capture, and key-auth OpenSSH.</p>
         </div>
       </div>
       <div class="card">
@@ -488,11 +489,12 @@ bro-native fsbench /usr/lib --hash          # Zero-PRoot raw-syscall directory &
 bro-setup-storage                           # Opt-in mount /sdcard -&gt; ~/storage/* (bro-unlink-storage to isolate)
 agy                                         # Launch Google Antigravity CLI (run /voice to talk)
 
-# — Standalone PC Bridge Script (`brocu.sh` — Linux / macOS / WSL, requires adb + curl + python3) —
-# Direct download (current directory):
+# — PC Bridge (`brocu.sh` on Linux/macOS, `brocu.ps1` on Windows 10/11 — requires adb + python3) —
+# Linux / macOS standalone download (no repo clone needed):
 curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o brocu.sh &amp;&amp; chmod +x brocu.sh
-# Or install globally on PATH as `brocu`:
-mkdir -p ~/.local/bin &amp;&amp; curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o ~/.local/bin/brocu &amp;&amp; chmod +x ~/.local/bin/brocu
+# Windows PowerShell (from cloned repo — or run `brocode` directly after install.ps1):
+.\brocu.ps1 scan                         # Auto-discover &amp; connect Wireless ADB over Wi-Fi
+.\brocu.ps1 shell --tab                  # Native Win32 VT100 interactive shell (persistent BTab1)
 
 # Commands (supports global flags before command: -s/--serial &lt;id&gt;, -p/--port &lt;port&gt;, --ports 5000-6000):
 ./brocu.sh scan                          # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)

@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""
+Cross-platform CI test suite for BroCode Linux PC client & MCP server.
+Runs without a physical Android device by spinning up a real loopback HTTP + duplex
+PTY mock bridge server on 127.0.0.1, exercising brocode_core.py, brocode_cli.py
+(including Win32 _run_windows_shell / _Win32RawConsole on Windows), and brocode_mcp.py
+over real stdio JSON-RPC across Windows, Linux, and macOS.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS_DIR = REPO_ROOT / "agent-plugin" / "scripts"
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+import brocode_cli as cli  # noqa: E402
+import brocode_core as core  # noqa: E402
+
+
+class MockBroCodeBridge:
+    """Minimal HTTP/1.1 + raw duplex /shell TCP server mimicking BroCodeLinuxService."""
+
+    def __init__(self) -> None:
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(("127.0.0.1", 0))
+        self.port = self._sock.getsockname()[1]
+        self._sock.listen(16)
+        self._stop = threading.Event()
+        self.resize_events: list[dict] = []
+        self.terminal_inputs: list[str] = []
+        self.opened_tabs: list[str] = []
+        self._thread = threading.Thread(target=self._serve, name="MockBridge", daemon=True)
+        self._thread.start()
+
+    def close(self) -> None:
+        self._stop.set()
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+
+    def _serve(self) -> None:
+        self._sock.settimeout(0.2)
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=self._handle_conn, args=(conn,), daemon=True).start()
+
+    def _send_json(self, conn: socket.socket, status: int, obj: dict) -> None:
+        body = json.dumps(obj).encode("utf-8")
+        hdr = (
+            f"HTTP/1.1 {status} OK\r\n"
+            f"Content-Type: application/json; charset=utf-8\r\n"
+            f"Content-Length: {len(body)}\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
+        conn.sendall(hdr + body)
+
+    def _handle_conn(self, conn: socket.socket) -> None:
+        try:
+            conn.settimeout(5.0)
+            raw = bytearray()
+            while b"\r\n\r\n" not in raw:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return
+                raw.extend(chunk)
+            sep = raw.index(b"\r\n\r\n")
+            header_text = raw[:sep].decode("utf-8", errors="replace")
+            lines = header_text.splitlines()
+            method, target, _ = lines[0].split(" ", 2)
+            headers: dict[str, str] = {}
+            for ln in lines[1:]:
+                if ":" in ln:
+                    k, v = ln.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            clen = int(headers.get("content-length", "0") or "0")
+            body = bytearray(raw[sep + 4 :])
+            while len(body) < clen:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                body.extend(chunk)
+
+            parsed = urlsplit(target)
+            path = parsed.path
+            qs = parse_qs(parsed.query)
+
+            if path == "/health":
+                self._send_json(
+                    conn,
+                    200,
+                    {
+                        "ok": True,
+                        "ready": True,
+                        "deviceModel": "MockPhone",
+                        "cpus": 8,
+                        "totalMemMb": 12288,
+                        "availMemMb": 8192,
+                        "freeDiskGb": 64.5,
+                        "lanIp": "127.0.0.1",
+                    },
+                )
+                return
+
+            if path == "/api/hardware":
+                self._send_json(
+                    conn,
+                    200,
+                    {
+                        "ok": True,
+                        "deviceModel": "MockPhone",
+                        "cpus": 8,
+                        "gpu": {"vulkan": "1.3", "renderer": "MockGPU"},
+                    },
+                )
+                return
+
+            if path == "/tabs":
+                self._send_json(
+                    conn,
+                    200,
+                    {
+                        "ok": True,
+                        "tabs": [
+                            {"id": 1, "label": "Tab1", "active": False, "attachable": True, "attached": False},
+                            {"id": 2, "label": "BTab1", "active": True, "attachable": True, "attached": False},
+                        ],
+                    },
+                )
+                return
+
+            if path == "/terminal-screen":
+                self._send_json(conn, 200, {"ok": True, "transcript": "bro@localhost:~$ echo hello\nhello\n"})
+                return
+
+            if path == "/terminal-input":
+                data = json.loads(bytes(body).decode("utf-8"))
+                self.terminal_inputs.append(data.get("text", ""))
+                self._send_json(conn, 200, {"ok": True})
+                return
+
+            if path == "/terminal-open-tab":
+                data = json.loads(bytes(body).decode("utf-8"))
+                self.opened_tabs.append(data.get("cmd", ""))
+                self._send_json(conn, 200, {"ok": True})
+                return
+
+            if path == "/api/tabs/resize":
+                data = json.loads(bytes(body).decode("utf-8"))
+                self.resize_events.append(data)
+                self._send_json(conn, 200, {"ok": True})
+                return
+
+            if path == "/exec":
+                data = json.loads(bytes(body).decode("utf-8"))
+                cmd = data.get("cmd", "")
+                self._send_json(
+                    conn,
+                    200,
+                    {
+                        "ok": True,
+                        "exitCode": 0,
+                        "stdout": f"MOCK_EXEC:{cmd}\n",
+                        "stderr": "",
+                    },
+                )
+                return
+
+            if path == "/shell":
+                tab_label = qs.get("attach", [""])[0] or ("BTab1" if qs.get("tab", ["0"])[0] == "1" else "")
+                hdr = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/octet-stream\r\n"
+                    "X-BroCode-Tab-Id: 2\r\n"
+                    f"X-BroCode-Tab-Label: {tab_label or 'BTab1'}\r\n"
+                    "\r\n"
+                ).encode("ascii")
+                conn.sendall(hdr + b"bro@mock:~$ ")
+                conn.settimeout(2.0)
+                while not self._stop.is_set():
+                    try:
+                        inp = conn.recv(4096)
+                    except socket.timeout:
+                        break
+                    if not inp:
+                        break
+                    should_exit = False
+                    for line in inp.splitlines(keepends=True):
+                        if b"exit" in line:
+                            conn.sendall(b"bye\r\n")
+                            should_exit = True
+                            break
+                        conn.sendall(b"ECHO:" + line)
+                    if should_exit:
+                        break
+                return
+
+            self._send_json(conn, 404, {"ok": False, "error": f"Unknown path {path}"})
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+
+def make_mock_device() -> dict:
+    return {
+        "serial": "127.0.0.1:5000",
+        "alias": "mockphone",
+        "deviceModel": "MockPhone",
+        "transport": "lan",
+        "lanIp": "127.0.0.1",
+        "bridgeOnline": True,
+        "cpus": 8,
+        "totalMemMb": 12288,
+        "availMemMb": 8192,
+        "freeDiskGb": 64.5,
+        "isDefault": True,
+    }
+
+
+def run_tests() -> None:
+    bridge = MockBroCodeBridge()
+    old_port = core.BRIDGE_PORT
+    old_resolve = core.resolve_device
+    dev = make_mock_device()
+    try:
+        core.BRIDGE_PORT = bridge.port
+        core.resolve_device = lambda selector=None, scan_if_missing=True: dev
+
+        # 1. Core bridge helpers (health, hardware, tabs, screen, send, exec)
+        health = core.get_health()
+        assert health["ok"] and health["ready"], f"bad health: {health}"
+
+        hw = core.get_hardware_summary()
+        assert hw["gpu"]["vulkan"] == "1.3", f"bad hw: {hw}"
+
+        tabs = core.list_tabs()
+        assert len(tabs["tabs"]) == 2 and tabs["tabs"][1]["label"] == "BTab1", f"bad tabs: {tabs}"
+
+        scr = core.get_terminal_screen()
+        assert "echo hello" in scr["transcript"], f"bad screen: {scr}"
+
+        core.send_terminal_input("uname -a\n")
+        assert bridge.terminal_inputs == ["uname -a\n"], f"bad send: {bridge.terminal_inputs}"
+
+        core.open_in_android_tab("htop")
+        assert bridge.opened_tabs == ["htop"], f"bad open tab: {bridge.opened_tabs}"
+
+        ex = core.exec_on_device("echo hi", boost=True)
+        assert ex["exitCode"] == 0 and "bro-boost" in ex["stdout"], f"bad exec: {ex}"
+        print("[PASS] 1/5 core bridge helpers")
+
+        # 2. PersistentPtySession open, send, read, resize, close
+        sess = core.PersistentPtySession(session_id="ci", dev=dev, cols=100, rows=30, mirror_tab=True)
+        try:
+            assert sess.tab_id == 2 and sess.tab_label == "BTab1", f"bad tab headers: {sess.tab_id}/{sess.tab_label}"
+            boot = sess.read(mode="delta", wait_ms=500, idle_ms=50)
+            assert "bro@mock:~$" in boot["output"], f"missing prompt: {boot}"
+            sess.send_raw(b"ping\n")
+            echoed = sess.read(mode="delta", wait_ms=500, idle_ms=50)
+            assert "ECHO:ping" in echoed["output"], f"missing echo: {echoed}"
+            sess.resize(40, 140)
+            assert any(e.get("rows") == 40 and e.get("cols") == 140 for e in bridge.resize_events), (
+                f"resize not received: {bridge.resize_events}"
+            )
+            sess.send_raw(b"exit\n")
+            bye = sess.read(mode="delta", wait_ms=500, idle_ms=50)
+            assert "bye" in bye["output"], f"missing bye: {bye}"
+        finally:
+            sess.close()
+        print("[PASS] 2/5 PersistentPtySession duplex + resize")
+
+        # 3. CLI parser + Win32 raw console context manager + piped shell E2E
+        parser = cli.build_parser()
+        parsed = parser.parse_args(["-s", "mockphone", "shell", "--mirror", "--attach", "BTab1"])
+        assert parsed.global_device == "mockphone" and parsed.tab and parsed.attach == "BTab1"
+
+        # Exercise _Win32RawConsole safely on every platform (calls real kernel32.dll on Windows)
+        with cli._Win32RawConsole() as con:
+            assert con is not None
+
+        # Spawn real brocode_cli.py subprocess in piped shell mode via a tiny bootstrap
+        runner = (
+            "import sys; sys.path.insert(0, sys.argv[1]); "
+            "import brocode_core as core, brocode_cli as cli; "
+            f"core.BRIDGE_PORT = {bridge.port}; "
+            f"core.resolve_device = lambda selector=None, scan_if_missing=True: {dev!r}; "
+            "sys.argv = ['brocode', 'shell', '--tab']; "
+            "raise SystemExit(cli.main())"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", runner, str(SCRIPTS_DIR)],
+            input=b"hello_win\nexit\n",
+            capture_output=True,
+            timeout=15,
+        )
+        out_text = proc.stdout.decode("utf-8", errors="replace")
+        assert proc.returncode == 0, f"cli shell rc={proc.returncode} stderr={proc.stderr.decode('utf-8', 'replace')}"
+        assert "ECHO:hello_win" in out_text and "bye" in out_text, f"unexpected cli shell output: {out_text!r}"
+        print("[PASS] 3/5 CLI parser + interactive/piped shell E2E")
+
+        # 4. MCP server real stdio JSON-RPC (initialize + tools/list verifying all 13 tools)
+        mcp_script = SCRIPTS_DIR / "brocode_mcp.py"
+        mcp_proc = subprocess.Popen(
+            [sys.executable, str(mcp_script)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            env={**os.environ, "BROCODE_BRIDGE_PORT": str(bridge.port)},
+        )
+        try:
+            assert mcp_proc.stdin and mcp_proc.stdout
+            mcp_proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}) + "\n")
+            mcp_proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}) + "\n")
+            mcp_proc.stdin.flush()
+            r1 = json.loads(mcp_proc.stdout.readline())
+            r2 = json.loads(mcp_proc.stdout.readline())
+            assert r1["result"]["serverInfo"]["name"] == "brocode-linux", f"bad init: {r1}"
+            tool_names = [t["name"] for t in r2["result"]["tools"]]
+            assert len(tool_names) == 13, f"expected 13 MCP tools, got {len(tool_names)}: {tool_names}"
+            assert "brocode_list_tabs" in tool_names and "brocode_session_open" in tool_names
+        finally:
+            mcp_proc.terminate()
+            try:
+                mcp_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                mcp_proc.kill()
+        print("[PASS] 4/5 MCP server stdio JSON-RPC (13 tools)")
+
+        # 5. Platform-specific helpers (_local_ipv4_subnets & _adb_bin)
+        _ = core._local_ipv4_subnets()
+        _ = core._adb_bin()
+        print(f"[PASS] 5/5 platform helpers on {sys.platform} ({os.name})")
+    finally:
+        core.BRIDGE_PORT = old_port
+        core.resolve_device = old_resolve
+        bridge.close()
+
+    print("\nALL 5/5 CROSS-PLATFORM CI TESTS PASSED.")
+
+
+if __name__ == "__main__":
+    run_tests()

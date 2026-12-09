@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -30,7 +31,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-BRIDGE_PORT = 14321
+BRIDGE_PORT = int(os.environ.get("BROCODE_BRIDGE_PORT", "14321"))
 CONFIG_DIR = Path.home() / ".config" / "brocode"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
@@ -87,7 +88,39 @@ def save_config(cfg: dict[str, Any]) -> None:
             raise
 
 
+_ADB_BIN_CACHE: str | None = None
+
+
+def _adb_bin() -> str:
+    global _ADB_BIN_CACHE
+    if _ADB_BIN_CACHE:
+        return _ADB_BIN_CACHE
+    found = shutil.which("adb")
+    if found:
+        _ADB_BIN_CACHE = found
+        return found
+    if os.name == "nt":
+        candidates: list[Path] = []
+        for env_var in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+            val = os.environ.get(env_var)
+            if val:
+                candidates.append(Path(val) / "platform-tools" / "adb.exe")
+        local_app = os.environ.get("LOCALAPPDATA")
+        if local_app:
+            candidates.append(Path(local_app) / "Android" / "Sdk" / "platform-tools" / "adb.exe")
+            candidates.append(Path(local_app) / "Microsoft" / "WinGet" / "Links" / "adb.exe")
+        user_profile = os.environ.get("USERPROFILE")
+        if user_profile:
+            candidates.append(Path(user_profile) / "scoop" / "shims" / "adb.exe")
+        for c in candidates:
+            if c.is_file():
+                _ADB_BIN_CACHE = str(c)
+                return _ADB_BIN_CACHE
+    return "adb"
+
+
 def _run_cmd(args: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+    cmd_args = [_adb_bin(), *args[1:]] if args and args[0] == "adb" else args
     kwargs: dict[str, Any] = {
         "capture_output": True,
         "text": True,
@@ -98,12 +131,12 @@ def _run_cmd(args: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
     if os.name == "nt":
         kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
-        proc = subprocess.run(args, **kwargs)
+        proc = subprocess.run(cmd_args, **kwargs)
         return proc.returncode, proc.stdout, proc.stderr
     except FileNotFoundError:
-        return 127, "", f"Command not found: {args[0]}"
+        return 127, "", f"Command not found: {cmd_args[0]}"
     except subprocess.TimeoutExpired:
-        return 124, "", f"Command timed out after {timeout}s: {' '.join(args)}"
+        return 124, "", f"Command timed out after {timeout}s: {' '.join(cmd_args)}"
 
 
 def _get_free_port() -> int:
@@ -824,7 +857,10 @@ def pull_from_device(
                     pass
             target_file.write_bytes(extracted.read())
             if member.mode & 0o111:
-                os.chmod(target_file, (member.mode & 0o777) | 0o200)
+                try:
+                    os.chmod(target_file, (member.mode & 0o777) | 0o200)
+                except OSError:
+                    pass
             saved_to = str(target_file)
         else:
             dst.mkdir(parents=True, exist_ok=True)
@@ -947,6 +983,114 @@ def list_tabs(device: str | None = None) -> dict[str, Any]:
     data["device"] = dev["alias"]
     data["deviceModel"] = dev["deviceModel"]
     return data
+
+
+def get_health(device: str | None = None, launch_activity: bool = False) -> dict[str, Any]:
+    dev = resolve_device(device)
+    if launch_activity and dev.get("transport") == "adb":
+        _run_cmd(["adb", "-s", dev["serial"], "shell", "am", "start", "-n", "dev.brocode.terminal/.MainActivity"], timeout=8.0)
+    st, raw = call_bridge(dev, "GET", "/health", timeout=15.0)
+    if st != 200:
+        raise RuntimeError(f"/health failed (HTTP {st}): {raw.decode('utf-8', errors='replace')}")
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    data["device"] = dev["alias"]
+    return data
+
+
+def get_terminal_screen(device: str | None = None) -> dict[str, Any]:
+    dev = resolve_device(device)
+    st, raw = call_bridge(dev, "GET", "/terminal-screen", timeout=15.0)
+    if st != 200:
+        raise RuntimeError(f"/terminal-screen failed (HTTP {st}): {raw.decode('utf-8', errors='replace')}")
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    data["device"] = dev["alias"]
+    return data
+
+
+def send_terminal_input(text: str, device: str | None = None) -> dict[str, Any]:
+    dev = resolve_device(device)
+    payload = json.dumps({"text": text}).encode("utf-8")
+    st, raw = call_bridge(
+        dev,
+        "POST",
+        "/terminal-input",
+        body=payload,
+        content_type="application/json; charset=utf-8",
+        timeout=15.0,
+    )
+    if st != 200:
+        raise RuntimeError(f"/terminal-input failed (HTTP {st}): {raw.decode('utf-8', errors='replace')}")
+    data = json.loads(raw.decode("utf-8", errors="replace"))
+    data["device"] = dev["alias"]
+    return data
+
+
+def setup_ssh_on_device(device: str | None = None) -> dict[str, Any]:
+    dev = resolve_device(device)
+    ssh_dir = Path.home() / ".ssh"
+    ssh_dir.mkdir(parents=True, exist_ok=True)
+    key_path = ssh_dir / "id_ed25519"
+    pub_path = ssh_dir / "id_ed25519.pub"
+    if not pub_path.exists():
+        rc, _, err = _run_cmd(["ssh-keygen", "-t", "ed25519", "-N", "", "-f", str(key_path)], timeout=30.0)
+        if rc != 0 or not pub_path.exists():
+            raise RuntimeError(f"Failed to generate SSH key via ssh-keygen: {err.strip()}")
+    pubkey = pub_path.read_text(encoding="utf-8").strip()
+    pubkey_b64 = base64.b64encode(pubkey.encode("utf-8")).decode("ascii")
+
+    setup_script = (
+        "if [ ! -x /usr/sbin/sshd ]; then "
+        "sudo apt-get update && sudo apt-get install -y --no-install-recommends openssh-server; "
+        "fi && "
+        "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
+        "[ -f ~/.ssh/brocu_host_ed25519_key ] || ssh-keygen -t ed25519 -N '' -f ~/.ssh/brocu_host_ed25519_key >/dev/null && "
+        f"PK=$(printf '%s' {shlex.quote(pubkey_b64)} | base64 -d) && "
+        "touch ~/.ssh/authorized_keys && "
+        "grep -qxF \"$PK\" ~/.ssh/authorized_keys 2>/dev/null || printf '%s\\n' \"$PK\" >> ~/.ssh/authorized_keys && "
+        "chmod 600 ~/.ssh/authorized_keys && "
+        "cat > ~/.ssh/sshd_brocu_config <<'EOF'\n"
+        "Port 8022\n"
+        "ListenAddress 0.0.0.0\n"
+        "HostKey /home/bro/.ssh/brocu_host_ed25519_key\n"
+        "PidFile /home/bro/.ssh/sshd.pid\n"
+        "AuthorizedKeysFile /home/bro/.ssh/authorized_keys\n"
+        "PasswordAuthentication no\n"
+        "PubkeyAuthentication yes\n"
+        "UsePAM no\n"
+        "StrictModes no\n"
+        "SetEnv PATH=/home/bro/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin\n"
+        "Subsystem sftp internal-sftp\n"
+        "EOF\n"
+        "if [ -x /usr/local/bin/bro-ssh-mirror ]; then echo 'ForceCommand /usr/local/bin/bro-ssh-mirror' >> ~/.ssh/sshd_brocu_config; fi && "
+        "pkill -x sshd 2>/dev/null || true"
+    )
+    prep = exec_on_device(setup_script, timeout_sec=300, _resolved_dev=dev)
+    if prep.get("exitCode", 1) != 0:
+        raise RuntimeError(f"SSH setup failed on {dev['alias']}: {prep.get('stderr') or prep.get('stdout')}")
+
+    started = exec_on_device(
+        "/usr/sbin/sshd -D -f /home/bro/.ssh/sshd_brocu_config",
+        timeout_sec=3600,
+        keep_background=True,
+        _resolved_dev=dev,
+    )
+    if not started.get("ok", False):
+        raise RuntimeError(f"Failed to start sshd inside Ubuntu: {started}")
+
+    adb_forwarded = False
+    if dev.get("transport") == "adb":
+        rc_fwd, _, _ = _run_cmd(["adb", "-s", dev["serial"], "forward", "tcp:8022", "tcp:8022"], timeout=8.0)
+        adb_forwarded = rc_fwd == 0
+    lan_ip = dev.get("lanIp") or (dev["serial"].split(":")[0] if ":" in str(dev.get("serial", "")) else None)
+    return {
+        "ok": True,
+        "device": dev["alias"],
+        "deviceModel": dev["deviceModel"],
+        "adbForwarded": adb_forwarded,
+        "lanIp": lan_ip,
+        "adbCommand": "ssh -p 8022 bro@127.0.0.1" if adb_forwarded else None,
+        "lanCommand": f"ssh -p 8022 bro@{lan_ip}" if lan_ip else None,
+    }
 
 
 # ---------------------------------------------------------------------------

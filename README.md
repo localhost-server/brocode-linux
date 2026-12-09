@@ -31,7 +31,7 @@
 | Platform | Download | Details |
 | :--- | :--- | :--- |
 | **Android 8.0+ (`arm64-v8a`)** | [**Download `brocode-linux-0.1.0-arm64.apk`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk) | Lightweight `~8.2 MB` standalone APK &bull; Bundles PRoot, BusyBox, Vulkan compute &amp; audio bridge; downloads SHA-256-verified Ubuntu 24.04.5 LTS ARM64 on first launch |
-| **PC Bridge Script (`Linux / macOS / WSL`)** | [**Download `brocu.sh`**](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) | Standalone bash/Python PC bridge &bull; USB/Wireless ADB auto-discovery (`5000–6000`), PTY shell, tab mirror, exec &amp; key-auth SSH |
+| **PC Bridge (`Windows / Linux / macOS`)** | [**`brocu.sh`**](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) &bull; [**`brocu.ps1`**](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.ps1) | Cross-platform PC bridge (Bash on Linux/macOS, PowerShell on Windows 10/11) &bull; USB/Wireless ADB auto-discovery (`5000–6000`), interactive PTY shell, tab mirror &amp; reconnect, exec &amp; key-auth SSH |
 | **SHA-256 Checksums** | [**`SHA256SUMS.txt`**](https://github.com/localhost-server/brocode-linux/releases/latest/download/SHA256SUMS.txt) | Verify integrity of official release APK |
 
 > **Auto-Updates on Android via [Obtainium](https://github.com/ImranR98/Obtainium):** Tap [**Add to Obtainium (1-Click)**](https://apps.obtainium.imranr.dev/redirect?r=obtainium%3A%2F%2Fadd%2Fhttps%3A%2F%2Fgithub.com%2Flocalhost-server%2Fbrocode-linux) or paste `https://github.com/localhost-server/brocode-linux` into Obtainium to receive automatic APK updates directly from GitHub Releases.
@@ -174,10 +174,16 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
 
 - **Fastest setup — ask your AI agent:**
   > *"Check `https://github.com/localhost-server/brocode-linux` and set up the BroCode Linux agent plugin on this PC."*
-- **Or install in one command** (auto-detects installed `agy` and/or `claude`, installs the shared `brocode-linux` skill + MCP server + `~/.local/bin/brocode` CLI):
+- **Or install in one command** (auto-detects installed `agy` and/or `claude`, installs the shared `brocode-linux` skill + MCP server + `brocode` CLI on your `PATH`):
   ```bash
+  # Linux / macOS:
   git clone https://github.com/localhost-server/brocode-linux.git
   ./brocode-linux/agent-plugin/install.sh          # Auto-detect (or pass: --agy | --claude | --all | --cli-only)
+  ```
+  ```powershell
+  # Windows (PowerShell 5.1 / 7 — native Win32 VT100 shell, no WSL required):
+  git clone https://github.com/localhost-server/brocode-linux.git
+  .\brocode-linux\agent-plugin\install.ps1         # Auto-detect (or pass: -Agy | -Claude | -All | -CliOnly)
   ```
 - **Direct Claude Code plugin flag** (without running the installer): `claude --plugin-dir ./brocode-linux/agent-plugin`
 - **Included MCP tools (13):** `brocode_list_devices`, `brocode_list_tabs`, `brocode_exec`, `brocode_sync_and_build`, `brocode_push`, `brocode_pull`, `brocode_hardware`, `brocode_open_tab`, plus persistent interactive PTY tools (`brocode_session_open` with `mirror_tab=true` or `attach_tab="BTab1"`, `brocode_session_send`, `brocode_session_read`, `brocode_session_list`, `brocode_session_close`).
@@ -191,16 +197,24 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
   ```
 
-### 3. From a PC via Standalone Bridge Script ([`brocu.sh`](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh))
-Requires `adb`, `curl`, and `python3` on your PC (**Linux, macOS, or WSL**) — no repo clone required.
+### 3. From a PC via PC Bridge Script ([`brocu.sh`](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) / [`brocu.ps1`](brocu.ps1))
+Requires `adb` and `python3` on your PC (**Windows 10/11, Linux, or macOS** — plus `curl` for standalone `brocu.sh`).
 
 #### Direct Download & Install
 ```bash
-# Option 1 — Download into the current folder:
+# Linux / macOS — download standalone brocu.sh (no repo clone required):
 curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o brocu.sh && chmod +x brocu.sh
 
-# Option 2 — Install globally as `brocu` on your PATH:
+# Or install globally as `brocu` on your PATH:
 mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o ~/.local/bin/brocu && chmod +x ~/.local/bin/brocu
+```
+```powershell
+# Windows (PowerShell / Windows Terminal — native, no WSL required):
+git clone https://github.com/localhost-server/brocode-linux.git
+cd brocode-linux
+.\brocu.ps1 scan                  # Auto-discover & connect Wireless ADB over Wi-Fi
+.\brocu.ps1 shell --tab           # Native Win32 VT100 interactive shell (persistent BTab1)
+.\brocu.ps1 shell --attach BTab1  # Reconnect to the exact same running tab anytime
 ```
 
 #### How Multi-Device & Wi-Fi Auto-Discovery Works
