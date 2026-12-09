@@ -77,6 +77,27 @@ internal fun TopActionPill(
     }
 }
 
+/**
+ * Returns the standard xterm-256color escape sequence for function keys F1–F10
+ * (including xterm modifier parameter when CTRL and/or ALT is latched).
+ */
+internal fun functionKeySequence(fNum: Int, ctrl: Boolean = false, alt: Boolean = false): String {
+    val mod = 1 + (if (alt) 2 else 0) + (if (ctrl) 4 else 0)
+    return when (fNum) {
+        1 -> if (mod == 1) "\u001bOP" else "\u001b[1;${mod}P"
+        2 -> if (mod == 1) "\u001bOQ" else "\u001b[1;${mod}Q"
+        3 -> if (mod == 1) "\u001bOR" else "\u001b[1;${mod}R"
+        4 -> if (mod == 1) "\u001bOS" else "\u001b[1;${mod}S"
+        5 -> if (mod == 1) "\u001b[15~" else "\u001b[15;${mod}~"
+        6 -> if (mod == 1) "\u001b[17~" else "\u001b[17;${mod}~"
+        7 -> if (mod == 1) "\u001b[18~" else "\u001b[18;${mod}~"
+        8 -> if (mod == 1) "\u001b[19~" else "\u001b[19;${mod}~"
+        9 -> if (mod == 1) "\u001b[20~" else "\u001b[20;${mod}~"
+        10 -> if (mod == 1) "\u001b[21~" else "\u001b[21;${mod}~"
+        else -> ""
+    }
+}
+
 @Composable
 internal fun BroExtraKeysMatrix(
     ctrlLatched: Boolean,
@@ -128,6 +149,20 @@ internal fun BroExtraKeysMatrix(
                 KeyChip("END", chipBgColor = chipBgColor, borderColor = borderColor, activeBgColor = activeBgColor, textColor = textColor, transparentOnly = transparentOnly) { TerminalHub.sendToActiveSession("\u001b[F") }
                 KeyChip("PASTE", chipBgColor = chipBgColor, borderColor = borderColor, activeBgColor = activeBgColor, textColor = textColor, transparentOnly = transparentOnly, onClick = onPaste)
                 KeyChip("ENTER", chipBgColor = chipBgColor, borderColor = borderColor, activeBgColor = activeBgColor, textColor = textColor, transparentOnly = transparentOnly) { TerminalHub.sendToActiveSession("\r") }
+                for (fNum in 1..10) {
+                    KeyChip(
+                        label = "F$fNum",
+                        chipBgColor = chipBgColor,
+                        borderColor = borderColor,
+                        activeBgColor = activeBgColor,
+                        textColor = textColor,
+                        transparentOnly = transparentOnly,
+                    ) {
+                        val ctrl = TerminalHub.consumeCtrl()
+                        val alt = TerminalHub.consumeAlt()
+                        TerminalHub.sendToActiveSession(functionKeySequence(fNum, ctrl = ctrl, alt = alt))
+                    }
+                }
             }
             if (!transparentOnly) {
                 Box(

@@ -50,7 +50,7 @@
 - **Auto-Provisioned Google Antigravity CLI (`agy`) + Native Android Plugin (`brocode-android`):**
   - Automatically installs `curl`, `git`, `python3`, `tzdata`, and `agy` on first launch, and bundles an auto-provisioned global `agy` plugin (`~/.gemini/config/plugins/brocode-android/`) with a live auto-detected device hardware profile (model, SoC, Vulkan GPU, cameras, sensors) + always-on rule & detailed skill so `agy` natively controls Android volume, flashlight, sensors, Camera2, location, audio routing, clipboard, and Vulkan GPU on turn 1.
 - **Immersive Multi-Tab Native Terminal UI (`BroCU`) with AMOLED Custom Styling:**
-  - Embedded native `TerminalView` emulator with on-demand immersive full screen (tap the fullscreen toggle pinned on the rightmost end of the single-row extra-keys bar, and swipe down from the top edge in full screen to reveal tabs).
+  - Embedded native `TerminalView` emulator with on-demand immersive full screen (tap the fullscreen toggle pinned on the rightmost end of the single-row extra-keys bar — featuring `ESC`, `TAB`, `CTRL`, `ALT`, arrows, and **`F1`–`F10` function keys** with `CTRL`/`ALT` modifier support for voice/TUI controls — and swipe down from the top edge in full screen to reveal tabs).
   - Compact draggable multi-tab sessions (`Tab1`, persistent `BTab1`, live `SSH1`/`SSH2`) with a **permanently visible `+` button** & auto-scroll, browser-style right-neighbor tab-close focus, active-tab-only `×` close protection, 7 dark color palettes, **unlimited 2D HSV color pickers** for Border, UI Text, Terminal Text, Prompt (`bro@localhost` locally / `bro@<wifi-ip>` over SSH), and Terminal Background, plus **`0%–100%` stepped transparency** (`100%` = pure-text AMOLED mode with zero borders/fills across tabs, `⋮` menu, extra keys, and popups).
   - Adjustable font size, Gboard suggestions/swipe toggle, URL picker, transcript sharing, and built-in GitHub release update check under **⋮ → About BroCU**.
 - **Dynamic Device Sensors, Camera2 Photo & GPS/Location Bridge (`bro-sensor`, `bro-camera`, `bro-location`, `bro-hardware`):**
@@ -209,12 +209,12 @@ curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main
 mkdir -p ~/.local/bin && curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o ~/.local/bin/brocu && chmod +x ~/.local/bin/brocu
 ```
 ```powershell
-# Windows (PowerShell / Windows Terminal — native, no WSL required):
-git clone https://github.com/localhost-server/brocode-linux.git
-cd brocode-linux
-.\brocu.ps1 scan                  # Auto-discover & connect Wireless ADB over Wi-Fi
-.\brocu.ps1 shell --tab           # Native Win32 VT100 interactive shell (persistent BTab1)
-.\brocu.ps1 shell --attach BTab1  # Reconnect to the exact same running tab anytime
+# Windows (PowerShell / Windows Terminal — standalone single-file or from cloned repo, no WSL required):
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.ps1 -OutFile brocu.ps1
+powershell -ExecutionPolicy Bypass -File .\brocu.ps1 scan                  # Auto-discover Wireless ADB over Wi-Fi
+powershell -ExecutionPolicy Bypass -File .\brocu.ps1 shell --tab           # Native Win32 VT100 interactive shell (BTab1)
+powershell -ExecutionPolicy Bypass -File .\brocu.ps1 shell --attach BTab1  # Reconnect to the exact same running tab
+# Tip: Run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once to invoke `.\brocu.ps1` directly.
 ```
 
 #### How Multi-Device & Wi-Fi Auto-Discovery Works

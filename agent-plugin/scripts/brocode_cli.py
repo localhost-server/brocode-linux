@@ -508,10 +508,13 @@ def build_parser() -> argparse.ArgumentParser:
         description="BroCode Linux PC client (Windows / Linux / macOS) — discover devices, open persistent shells, and offload builds to Android.",
     )
     p.add_argument("-s", "--serial", dest="global_device", default=None, help="Target device serial or alias (compatible with brocu.sh -s)")
+    p.add_argument("-p", "--port", dest="bridge_port", type=int, default=None, help="Override bridge TCP port (default: 14321)")
+    p.add_argument("--ports", dest="scan_ports", default=None, help="Wi-Fi LAN scan port range (e.g. 5000-6000)")
     sub = p.add_subparsers(dest="subcmd", required=True)
 
     p_dev = sub.add_parser("devices", aliases=["ls", "list", "scan", "discover"], help="List reachable BroCode Linux Android devices")
     p_dev.add_argument("--scan", action="store_true", help="Sweep local Wi-Fi subnet for devices")
+    p_dev.add_argument("--ports", dest="sub_scan_ports", default=None, help="Wi-Fi LAN scan port range (e.g. 5000-6000)")
     p_dev.add_argument("--json", action="store_true", help="Print JSON output")
     p_dev.set_defaults(func=cmd_devices)
 
@@ -608,6 +611,11 @@ def main() -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(argv)
+    if getattr(args, "bridge_port", None):
+        core.BRIDGE_PORT = int(args.bridge_port)
+    scan_ports = getattr(args, "sub_scan_ports", None) or getattr(args, "scan_ports", None)
+    if scan_ports:
+        os.environ["BROCODE_ADB_PORT_RANGE"] = str(scan_ports)
     if getattr(args, "global_device", None) and getattr(args, "device", None) is None:
         args.device = args.global_device
     try:

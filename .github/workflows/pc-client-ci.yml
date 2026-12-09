@@ -71,6 +71,15 @@ jobs:
           cmd.exe /c "`"$cliCmd`" --help" | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "brocode.cmd --help failed under cmd.exe" }
 
+          # 4. Verify standalone single-file brocu.ps1 in an isolated temp folder (no repo files beside it)
+          $isoDir = Join-Path $env:TEMP "brocu-standalone-test"
+          if (Test-Path -LiteralPath $isoDir) { Remove-Item -LiteralPath $isoDir -Recurse -Force }
+          New-Item -ItemType Directory -Path $isoDir -Force | Out-Null
+          Copy-Item -LiteralPath .\brocu.ps1 -Destination (Join-Path $isoDir "brocu.ps1") -Force
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $isoDir "brocu.ps1") --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Standalone brocu.ps1 --help failed" }
+          Remove-Item -LiteralPath $isoDir -Recurse -Force
+
       - name: Test POSIX installer & brocu.sh syntax
         if: runner.os != 'Windows'
         shell: bash

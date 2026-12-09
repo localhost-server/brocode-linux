@@ -387,7 +387,7 @@
             </tr>
             <tr>
               <td><strong>PC Bridge (Windows / Linux / macOS)</strong></td>
-              <td><a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><strong>brocu.sh</strong></a> &bull; <a href="https://github.com/localhost-server/brocode-linux/blob/main/brocu.ps1" target="_blank" rel="noopener"><strong>brocu.ps1</strong></a></td>
+              <td><a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh" download="brocu.sh"><strong>brocu.sh</strong></a> &bull; <a href="https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.ps1" download="brocu.ps1"><strong>brocu.ps1</strong></a></td>
               <td>Native PC &harr; Android bridge for Linux, macOS &amp; Windows 10/11 PowerShell (USB/Wireless ADB auto-scan <code>5000–6000</code>, VT100/PTY shell, tab mirror &amp; reconnect, exec &amp; key-auth SSH)</td>
             </tr>
             <tr>
@@ -492,9 +492,10 @@ agy                                         # Launch Google Antigravity CLI (run
 # — PC Bridge (`brocu.sh` on Linux/macOS, `brocu.ps1` on Windows 10/11 — requires adb + python3) —
 # Linux / macOS standalone download (no repo clone needed):
 curl -fsSL https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh -o brocu.sh &amp;&amp; chmod +x brocu.sh
-# Windows PowerShell (from cloned repo — or run `brocode` directly after install.ps1):
-.\brocu.ps1 scan                         # Auto-discover &amp; connect Wireless ADB over Wi-Fi
-.\brocu.ps1 shell --tab                  # Native Win32 VT100 interactive shell (persistent BTab1)
+# Windows PowerShell (standalone single-file download or from cloned repo — no WSL required):
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.ps1 -OutFile brocu.ps1
+powershell -ExecutionPolicy Bypass -File .\brocu.ps1 scan            # Auto-discover Wireless ADB over Wi-Fi
+powershell -ExecutionPolicy Bypass -File .\brocu.ps1 shell --tab     # Native Win32 VT100 interactive shell (BTab1)
 
 # Commands (supports global flags before command: -s/--serial &lt;id&gt;, -p/--port &lt;port&gt;, --ports 5000-6000):
 ./brocu.sh scan                          # Auto-discover &amp; reconnect Wireless ADB over Wi-Fi (mDNS + 5000-6000)

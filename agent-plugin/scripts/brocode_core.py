@@ -346,8 +346,12 @@ def scan_lan_devices(scan_adb_ports: bool = False) -> list[str]:
                         return p
                 return None
 
+            pr_env = os.environ.get("BROCODE_ADB_PORT_RANGE", "5000-6000")
+            m_pr = re.match(r"^\s*(\d+)(?:\s*-\s*(\d+))?\s*$", pr_env)
+            p_start = max(1025, min(65535, int(m_pr.group(1)))) if m_pr else 5000
+            p_end = max(p_start, min(65535, int(m_pr.group(2) or m_pr.group(1)))) if m_pr else 6000
             with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pex:
-                for found_p in pex.map(_check_p, range(5000, 6001)):
+                for found_p in pex.map(_check_p, range(p_start, p_end + 1)):
                     if found_p is not None:
                         connected_ips.add(ip)
                         found_ips.append(ip)
