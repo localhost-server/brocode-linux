@@ -10,8 +10,10 @@ import argparse
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -208,6 +210,466 @@ def cmd_ssh_setup(args: argparse.Namespace) -> int:
     if res.get("lanCommand"):
         print(f"  {res['lanCommand']}   (over Wi-Fi LAN)")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Universal Android -> PC Virtual Microphone (`brocode mic`)
+# ---------------------------------------------------------------------------
+
+_MIC_STATE_DIR = Path.home() / ".cache" / "brocode-mic"
+_MIC_SOURCE_NAME = "brocode_mic"
+_MIC_UNIT_NAME = "brocode-mic-streamer"
+_MIC_LOCAL_PORT = 14389
+
+
+def _find_pactl() -> str | None:
+    for p in ("/usr/bin/pactl", shutil.which("pactl")):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def _mic_fifo_path() -> Path:
+    return Path(tempfile.gettempdir()) / "brocode_mic.pcm"
+
+
+def _open_mic_tunnel(
+    transport: str,
+    target: str,
+    local_port: int,
+    ssh_port: int = 8022,
+    ssh_user: str = "bro",
+) -> subprocess.Popen | None:
+    if transport == "adb":
+        rc, _, err = core._run_cmd(["adb", "-s", target, "forward", f"tcp:{local_port}", f"tcp:{core.BRIDGE_PORT}"], timeout=8.0)
+        if rc != 0:
+            raise RuntimeError(f"adb forward failed for {target}: {err.strip()}")
+        return None
+    if transport == "ssh":
+        ssh_cmd = [
+            "ssh",
+            "-N",
+            "-o", "BatchMode=yes",
+            "-o", "ExitOnForwardFailure=yes",
+            "-o", "ServerAliveInterval=10",
+            "-o", "ServerAliveCountMax=3",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-p", str(ssh_port),
+            "-L", f"127.0.0.1:{local_port}:127.0.0.1:{core.BRIDGE_PORT}",
+            f"{ssh_user}@{target}",
+        ]
+        proc = subprocess.Popen(ssh_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                err_out = proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
+                raise RuntimeError(f"SSH tunnel to {ssh_user}@{target}:{ssh_port} failed: {err_out.strip()}")
+            try:
+                with socket.create_connection(("127.0.0.1", local_port), timeout=0.4):
+                    return proc
+            except OSError:
+                time.sleep(0.15)
+        proc.terminate()
+        raise RuntimeError(f"Timed out waiting for SSH tunnel on 127.0.0.1:{local_port}")
+    return None
+
+
+def _stream_mic_chunks(host: str, port: int, rate: int, on_chunk) -> None:
+    sock = socket.create_connection((host, port), timeout=6.0)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        req = (
+            f"GET /api/audio/record?rate={rate}&channels=1&format=s16le HTTP/1.1\r\n"
+            f"Host: {host}\r\n"
+            "X-BroCode-Client: cli\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(req)
+
+        hdr = bytearray()
+        while b"\r\n\r\n" not in hdr:
+            chunk = sock.recv(1024)
+            if not chunk:
+                raise RuntimeError("BroCode audio bridge closed before HTTP header")
+            hdr.extend(chunk)
+            if len(hdr) > 8192:
+                raise RuntimeError("BroCode audio bridge response header too large")
+        sep = hdr.index(b"\r\n\r\n")
+        status_line = hdr[:sep].split(b"\r\n", 1)[0].decode("utf-8", errors="replace")
+        if "200" not in status_line:
+            raise RuntimeError(f"BroCode audio bridge HTTP error: {status_line}")
+
+        initial = bytes(hdr[sep + 4 :])
+        if initial:
+            on_chunk(initial)
+
+        sock.settimeout(2.0)
+        while True:
+            try:
+                data = sock.recv(1280)
+            except socket.timeout:
+                continue
+            if not data:
+                break
+            if on_chunk(data) is False:
+                break
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _cmd_mic_daemon(args: argparse.Namespace) -> int:
+    import select
+    import signal
+
+    fifo_path = Path(args.fifo)
+    running = [True]
+
+    def _on_stop(_sig: int, _frame: object) -> None:
+        running[0] = False
+
+    signal.signal(signal.SIGTERM, _on_stop)
+    signal.signal(signal.SIGINT, _on_stop)
+
+    fifo_fd = os.open(str(fifo_path), os.O_RDWR | os.O_NONBLOCK)
+    ssh_proc: subprocess.Popen | None = None
+    try:
+        while running[0]:
+            try:
+                if args.transport in ("adb", "ssh") and (ssh_proc is None or ssh_proc.poll() is not None):
+                    ssh_proc = _open_mic_tunnel(
+                        args.transport,
+                        args.target,
+                        args.local_port,
+                        ssh_port=args.ssh_port,
+                        ssh_user=args.ssh_user,
+                    )
+                host = "127.0.0.1" if args.transport in ("adb", "ssh") else args.target
+                port = args.local_port if args.transport in ("adb", "ssh") else core.BRIDGE_PORT
+
+                def _write_fifo(data: bytes) -> bool:
+                    if not running[0]:
+                        return False
+                    _, wlist, _ = select.select([], [fifo_fd], [], 0.02)
+                    if wlist:
+                        try:
+                            os.write(fifo_fd, data)
+                        except BlockingIOError:
+                            pass
+                    return running[0]
+
+                _stream_mic_chunks(host, port, args.rate, _write_fifo)
+            except Exception as e:
+                if not running[0]:
+                    break
+                sys.stderr.write(f"[brocode mic] reconnecting ({e})...\n")
+                sys.stderr.flush()
+                if ssh_proc is not None:
+                    try:
+                        ssh_proc.terminate()
+                    except OSError:
+                        pass
+                    ssh_proc = None
+                time.sleep(1.0)
+    finally:
+        if ssh_proc is not None:
+            try:
+                ssh_proc.terminate()
+            except OSError:
+                pass
+        try:
+            os.close(fifo_fd)
+        except OSError:
+            pass
+    return 0
+
+
+def _cmd_mic_stop(quiet: bool = False) -> int:
+    _MIC_STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if shutil.which("systemctl"):
+        core._run_cmd(["systemctl", "--user", "stop", _MIC_UNIT_NAME], timeout=5.0)
+        core._run_cmd(["systemctl", "--user", "reset-failed", _MIC_UNIT_NAME], timeout=5.0)
+
+    state_file = _MIC_STATE_DIR / "state.json"
+    state: dict = {}
+    if state_file.is_file():
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+
+    pid = state.get("pid")
+    if isinstance(pid, int) and pid > 1:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+
+    pactl = _find_pactl()
+    if pactl:
+        prev_src = state.get("prev_source")
+        if prev_src:
+            core._run_cmd([pactl, "set-default-source", prev_src], timeout=4.0)
+        mod_id = state.get("module_id")
+        if mod_id:
+            core._run_cmd([pactl, "unload-module", str(mod_id)], timeout=4.0)
+        rc, out, _ = core._run_cmd([pactl, "list", "short", "modules"], timeout=4.0)
+        if rc == 0:
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 3 and parts[1] == "module-pipe-source" and _MIC_SOURCE_NAME in parts[2]:
+                    core._run_cmd([pactl, "unload-module", parts[0]], timeout=4.0)
+
+    if state.get("transport") == "adb" and state.get("target"):
+        core._run_cmd(
+            ["adb", "-s", str(state["target"]), "forward", "--remove", f"tcp:{state.get('local_port', _MIC_LOCAL_PORT)}"],
+            timeout=4.0,
+        )
+
+    for p in (state_file, _mic_fifo_path()):
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+    if not quiet:
+        cur_default = ""
+        if pactl:
+            _, out, _ = core._run_cmd([pactl, "get-default-source"], timeout=4.0)
+            cur_default = out.strip()
+        print(f"[brocode mic] Stopped. Default PC mic: {cur_default or 'system default'}")
+    return 0
+
+
+def _cmd_mic_start(args: argparse.Namespace) -> int:
+    if not sys.platform.startswith("linux"):
+        print(
+            "Virtual OS microphone creation ('brocode mic start') is native on Linux (PulseAudio / PipeWire-Pulse).\n"
+            "On Windows/macOS, use 'brocode mic stream' to pipe raw 16kHz s16le PCM to VB-Cable / BlackHole / ffplay.",
+            file=sys.stderr,
+        )
+        return 1
+
+    pactl = _find_pactl()
+    if not pactl:
+        raise RuntimeError("pactl not found (install pulseaudio-utils or pipewire-pulse).")
+
+    _cmd_mic_stop(quiet=True)
+    _MIC_STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+    rate = max(8000, min(48000, int(args.rate)))
+    if args.ssh:
+        transport = "ssh"
+        target = args.ssh.strip()
+        label = f"ssh://{args.ssh_user}@{target}:{args.ssh_port}"
+        # Verify SSH tunnel & bridge health up-front
+        test_proc = _open_mic_tunnel("ssh", target, _MIC_LOCAL_PORT, ssh_port=args.ssh_port, ssh_user=args.ssh_user)
+        if test_proc is not None:
+            test_proc.terminate()
+            try:
+                test_proc.wait(timeout=3)
+            except Exception:
+                test_proc.kill()
+    else:
+        dev = core.resolve_device(args.device)
+        core.ensure_bridge_running(dev)
+        transport = dev["transport"]
+        target = dev["serial"] if transport == "adb" else dev["lanIp"]
+        label = f"{dev['alias']} ({dev['deviceModel']} · {target})"
+        if transport == "adb":
+            _open_mic_tunnel("adb", target, _MIC_LOCAL_PORT)
+
+    _, prev_out, _ = core._run_cmd([pactl, "get-default-source"], timeout=4.0)
+    prev_src = prev_out.strip()
+    if prev_src == _MIC_SOURCE_NAME:
+        prev_src = ""
+
+    fifo_path = _mic_fifo_path()
+    try:
+        fifo_path.unlink()
+    except OSError:
+        pass
+
+    rc, mod_out, mod_err = core._run_cmd(
+        [
+            pactl,
+            "load-module",
+            "module-pipe-source",
+            f"source_name={_MIC_SOURCE_NAME}",
+            f"file={fifo_path}",
+            "format=s16le",
+            f"rate={rate}",
+            "channels=1",
+            "source_properties=device.description=BroCode_Android_Mic",
+        ],
+        timeout=6.0,
+    )
+    if rc != 0:
+        raise RuntimeError(f"Failed to load PulseAudio module-pipe-source: {mod_err.strip()}")
+    mod_id = mod_out.strip()
+
+    core._run_cmd([pactl, "set-source-mute", _MIC_SOURCE_NAME, "0"], timeout=4.0)
+    core._run_cmd([pactl, "set-source-volume", _MIC_SOURCE_NAME, "100%"], timeout=4.0)
+    core._run_cmd([pactl, "set-default-source", _MIC_SOURCE_NAME], timeout=4.0)
+
+    daemon_cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "mic",
+        "_daemon",
+        "--transport", transport,
+        "--target", target,
+        "--local-port", str(_MIC_LOCAL_PORT),
+        "--ssh-port", str(args.ssh_port),
+        "--ssh-user", args.ssh_user,
+        "--rate", str(rate),
+        "--fifo", str(fifo_path),
+    ]
+
+    pid: int | None = None
+    used_systemd = False
+    if shutil.which("systemd-run") and shutil.which("systemctl"):
+        rc_sd, _, _ = core._run_cmd(["systemctl", "--user", "is-system-running"], timeout=3.0)
+        if rc_sd in (0, 1):
+            rc_run, _, _ = core._run_cmd(
+                [
+                    "systemd-run",
+                    "--user",
+                    f"--unit={_MIC_UNIT_NAME}",
+                    "--description=BroCode Android Virtual Mic Streamer",
+                    "--property=Restart=on-failure",
+                    "--property=RestartSec=1",
+                    *daemon_cmd,
+                ],
+                timeout=8.0,
+            )
+            if rc_run == 0:
+                used_systemd = True
+
+    if not used_systemd:
+        log_path = _MIC_STATE_DIR / "streamer.log"
+        with open(log_path, "wb") as lf:
+            proc = subprocess.Popen(
+                daemon_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=lf,
+                start_new_session=True,
+            )
+            pid = proc.pid
+
+    state = {
+        "transport": transport,
+        "target": target,
+        "label": label,
+        "local_port": _MIC_LOCAL_PORT,
+        "rate": rate,
+        "module_id": mod_id,
+        "prev_source": prev_src,
+        "systemd": used_systemd,
+        "pid": pid,
+    }
+    (_MIC_STATE_DIR / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    time.sleep(0.5)
+    print(f"[brocode mic] ACTIVE! Streaming {label} ({rate}Hz s16le) -> PC virtual mic '{_MIC_SOURCE_NAME}'.")
+    print("[brocode mic] Run 'brocode mic stop' anytime to restore your PC microphone.")
+    return 0
+
+
+def _cmd_mic_status() -> int:
+    state_file = _MIC_STATE_DIR / "state.json"
+    state: dict = {}
+    if state_file.is_file():
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+
+    running = False
+    detail = "STOPPED"
+    if shutil.which("systemctl"):
+        rc, _, _ = core._run_cmd(["systemctl", "--user", "is-active", "--quiet", _MIC_UNIT_NAME], timeout=3.0)
+        if rc == 0:
+            _, pid_out, _ = core._run_cmd(["systemctl", "--user", "show", "-p", "MainPID", "--value", _MIC_UNIT_NAME], timeout=3.0)
+            running = True
+            detail = f"RUNNING (systemd user unit, pid={pid_out.strip()})"
+    if not running and isinstance(state.get("pid"), int):
+        try:
+            os.kill(state["pid"], 0)
+            running = True
+            detail = f"RUNNING (pid={state['pid']})"
+        except OSError:
+            pass
+
+    print(f"Status:         {detail}")
+    print(f"Device:         {state.get('label') or 'none'}")
+    print(f"Transport:      {state.get('transport') or 'none'}")
+    pactl = _find_pactl()
+    if pactl:
+        _, cur, _ = core._run_cmd([pactl, "get-default-source"], timeout=4.0)
+        print(f"Default PC Mic: {cur.strip() or 'unknown'}")
+    return 0
+
+
+def _cmd_mic_stream(args: argparse.Namespace) -> int:
+    rate = max(8000, min(48000, int(args.rate)))
+    ssh_proc: subprocess.Popen | None = None
+    local_port: int | None = None
+    serial: str | None = None
+    try:
+        if args.ssh:
+            local_port = core._get_free_port()
+            ssh_proc = _open_mic_tunnel("ssh", args.ssh.strip(), local_port, ssh_port=args.ssh_port, ssh_user=args.ssh_user)
+            host, port = "127.0.0.1", local_port
+        else:
+            dev = core.resolve_device(args.device)
+            core.ensure_bridge_running(dev)
+            if dev["transport"] == "adb":
+                serial = dev["serial"]
+                local_port = core._alloc_adb_forward(serial)
+                host, port = "127.0.0.1", local_port
+            else:
+                host, port = dev["lanIp"], core.BRIDGE_PORT
+
+        out_buf = sys.stdout.buffer
+
+        def _write_stdout(data: bytes) -> bool:
+            try:
+                out_buf.write(data)
+                out_buf.flush()
+                return True
+            except BrokenPipeError:
+                return False
+
+        _stream_mic_chunks(host, port, rate, _write_stdout)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if ssh_proc is not None:
+            try:
+                ssh_proc.terminate()
+            except OSError:
+                pass
+        if serial and local_port:
+            core._run_cmd(["adb", "-s", serial, "forward", "--remove", f"tcp:{local_port}"], timeout=4.0)
+    return 0
+
+
+def cmd_mic(args: argparse.Namespace) -> int:
+    action = args.mic_action
+    if action == "start":
+        return _cmd_mic_start(args)
+    if action == "stop":
+        return _cmd_mic_stop()
+    if action == "status":
+        return _cmd_mic_status()
+    if action == "stream":
+        return _cmd_mic_stream(args)
+    if action == "_daemon":
+        return _cmd_mic_daemon(args)
+    raise ValueError(f"Unknown mic action: {action}")
 
 
 class _Win32RawConsole:
@@ -595,6 +1057,41 @@ def build_parser() -> argparse.ArgumentParser:
     p_ssh = sub.add_parser("ssh-setup", help="Configure passwordless key-based SSH (:8022) inside Ubuntu on Android")
     p_ssh.add_argument("-d", "-s", "--device", default=None)
     p_ssh.set_defaults(func=cmd_ssh_setup)
+
+    p_mic = sub.add_parser("mic", help="Stream any BroCode Android device's mic as a PC virtual mic (ADB or Wi-Fi SSH)")
+    mic_sub = p_mic.add_subparsers(dest="mic_action", required=True)
+
+    p_mic_start = mic_sub.add_parser("start", help="Start Android -> PC virtual microphone ('brocode_mic') & set as default")
+    p_mic_start.add_argument("-d", "-s", "--device", default=None, help="Target BroCode device alias or serial (auto-detects by default)")
+    p_mic_start.add_argument("--ssh", default=None, help="Connect over Wi-Fi SSH IP instead of ADB (e.g. 192.168.1.50)")
+    p_mic_start.add_argument("--ssh-port", type=int, default=8022, help="Wi-Fi SSH port (default: 8022)")
+    p_mic_start.add_argument("--ssh-user", default="bro", help="Wi-Fi SSH username (default: bro)")
+    p_mic_start.add_argument("--rate", type=int, default=16000, help="Sample rate in Hz (default: 16000)")
+    p_mic_start.set_defaults(func=cmd_mic)
+
+    p_mic_stop = mic_sub.add_parser("stop", help="Stop Android mic stream & restore original PC default microphone")
+    p_mic_stop.set_defaults(func=cmd_mic)
+
+    p_mic_status = mic_sub.add_parser("status", help="Show Android -> PC virtual microphone status")
+    p_mic_status.set_defaults(func=cmd_mic)
+
+    p_mic_stream = mic_sub.add_parser("stream", help="Stream raw s16le mono PCM from Android mic to stdout (Windows / macOS / Linux)")
+    p_mic_stream.add_argument("-d", "-s", "--device", default=None, help="Target BroCode device alias or serial")
+    p_mic_stream.add_argument("--ssh", default=None, help="Connect over Wi-Fi SSH IP instead of ADB")
+    p_mic_stream.add_argument("--ssh-port", type=int, default=8022)
+    p_mic_stream.add_argument("--ssh-user", default="bro")
+    p_mic_stream.add_argument("--rate", type=int, default=16000)
+    p_mic_stream.set_defaults(func=cmd_mic)
+
+    p_mic_daemon = mic_sub.add_parser("_daemon", help=argparse.SUPPRESS)
+    p_mic_daemon.add_argument("--transport", required=True)
+    p_mic_daemon.add_argument("--target", required=True)
+    p_mic_daemon.add_argument("--local-port", type=int, required=True)
+    p_mic_daemon.add_argument("--ssh-port", type=int, default=8022)
+    p_mic_daemon.add_argument("--ssh-user", default="bro")
+    p_mic_daemon.add_argument("--rate", type=int, default=16000)
+    p_mic_daemon.add_argument("--fifo", required=True)
+    p_mic_daemon.set_defaults(func=cmd_mic)
 
     return p
 

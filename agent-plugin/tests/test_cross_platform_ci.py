@@ -183,6 +183,15 @@ class MockBroCodeBridge:
                 )
                 return
 
+            if path == "/api/audio/record":
+                hdr = (
+                    "HTTP/1.1 200 OK\r\n"
+                    "Content-Type: application/octet-stream\r\n"
+                    "Connection: close\r\n\r\n"
+                ).encode("ascii")
+                conn.sendall(hdr + (b"\x01\x02" * 640))
+                return
+
             if path == "/shell":
                 tab_label = qs.get("attach", [""])[0] or ("BTab1" if qs.get("tab", ["0"])[0] == "1" else "")
                 hdr = (
@@ -268,7 +277,7 @@ def run_tests() -> None:
 
         ex = core.exec_on_device("echo hi", boost=True)
         assert ex["exitCode"] == 0 and "bro-boost" in ex["stdout"], f"bad exec: {ex}"
-        print("[PASS] 1/5 core bridge helpers")
+        print("[PASS] 1/6 core bridge helpers")
 
         # 2. PersistentPtySession open, send, read, resize, close
         sess = core.PersistentPtySession(session_id="ci", dev=dev, cols=100, rows=30, mirror_tab=True)
@@ -288,7 +297,7 @@ def run_tests() -> None:
             assert "bye" in bye["output"], f"missing bye: {bye}"
         finally:
             sess.close()
-        print("[PASS] 2/5 PersistentPtySession duplex + resize")
+        print("[PASS] 2/6 PersistentPtySession duplex + resize")
 
         # 3. CLI parser + Win32 raw console context manager + piped shell E2E
         parser = cli.build_parser()
@@ -317,7 +326,7 @@ def run_tests() -> None:
         out_text = proc.stdout.decode("utf-8", errors="replace")
         assert proc.returncode == 0, f"cli shell rc={proc.returncode} stderr={proc.stderr.decode('utf-8', 'replace')}"
         assert "ECHO:hello_win" in out_text and "bye" in out_text, f"unexpected cli shell output: {out_text!r}"
-        print("[PASS] 3/5 CLI parser + interactive/piped shell E2E")
+        print("[PASS] 3/6 CLI parser + interactive/piped shell E2E")
 
         # 4. MCP server real stdio JSON-RPC (initialize + tools/list verifying all 13 tools)
         mcp_script = SCRIPTS_DIR / "brocode_mcp.py"
@@ -347,18 +356,28 @@ def run_tests() -> None:
                 mcp_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 mcp_proc.kill()
-        print("[PASS] 4/5 MCP server stdio JSON-RPC (13 tools)")
+        print("[PASS] 4/6 MCP server stdio JSON-RPC (13 tools)")
 
-        # 5. Platform-specific helpers (_local_ipv4_subnets & _adb_bin)
+        # 5. brocode mic parser & live /api/audio/record streaming
+        mic_parsed = parser.parse_args(["mic", "start", "-d", "mockphone", "--rate", "16000"])
+        assert mic_parsed.mic_action == "start" and mic_parsed.device == "mockphone" and mic_parsed.rate == 16000
+        mic_ssh = parser.parse_args(["mic", "start", "--ssh", "192.168.1.50", "--ssh-port", "8022"])
+        assert mic_ssh.ssh == "192.168.1.50" and mic_ssh.ssh_port == 8022
+        got_pcm = bytearray()
+        cli._stream_mic_chunks("127.0.0.1", bridge.port, 16000, lambda b: (got_pcm.extend(b), True)[1])
+        assert len(got_pcm) == 1280 and got_pcm[:4] == b"\x01\x02\x01\x02", f"bad mic pcm: {len(got_pcm)}"
+        print("[PASS] 5/6 brocode mic parser + /api/audio/record stream")
+
+        # 6. Platform-specific helpers (_local_ipv4_subnets & _adb_bin)
         _ = core._local_ipv4_subnets()
         _ = core._adb_bin()
-        print(f"[PASS] 5/5 platform helpers on {sys.platform} ({os.name})")
+        print(f"[PASS] 6/6 platform helpers on {sys.platform} ({os.name})")
     finally:
         core.BRIDGE_PORT = old_port
         core.resolve_device = old_resolve
         bridge.close()
 
-    print("\nALL 5/5 CROSS-PLATFORM CI TESTS PASSED.")
+    print("\nALL 6/6 CROSS-PLATFORM CI TESTS PASSED.")
 
 
 if __name__ == "__main__":

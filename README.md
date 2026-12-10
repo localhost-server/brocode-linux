@@ -195,7 +195,14 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   brocode shell --attach BTab1            # Reconnect to the exact same running tab (even Tab1)
   brocode exec -d oneplus "bro-gpu info"  # Run a one-shot command on a specific device
   brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
+  brocode mic start                       # Stream Android mic as a Linux PC virtual mic ('brocode_mic')
+  brocode mic start --ssh 192.168.1.50    # Same over Wi-Fi SSH (:8022) with ADB completely disabled
+  brocode mic stop                        # Stop streaming & restore your PC's original default mic
   ```
+- **Android-to-PC Wireless Microphone (`brocode mic`):**
+  - Streams raw `16 kHz s16le` audio from your Android phone/tablet's active mic (built-in, USB-C headset, or Bluetooth) through BroCode's encrypted loopback tunnel — either **USB/Wireless ADB** (`brocode mic start`) or **Wi-Fi SSH** (`brocode mic start --ssh <ip>`, zero ADB needed) — so Android's `:14321` bridge stays strictly loopback-only and never opens an unauthenticated LAN port.
+  - **Linux (PulseAudio / PipeWire-Pulse):** Automatically creates a native virtual microphone (`brocode_mic`), sets it as your default PC input, runs persistently via `systemd --user`, and restores your original PC mic on `brocode mic stop`.
+  - **Windows / macOS:** Run `brocode mic stream` to pipe raw `16 kHz s16le` mono PCM straight to `stdout` for any virtual audio cable (VB-Cable / BlackHole), `ffplay`, or OBS.
 
 ### 3. From a PC via PC Bridge Script ([`brocu.sh`](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) / [`brocu.ps1`](brocu.ps1))
 Requires `adb` and `python3` on your PC (**Windows 10/11, Linux, or macOS** — plus `curl` for standalone `brocu.sh`).

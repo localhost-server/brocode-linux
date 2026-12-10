@@ -431,7 +431,9 @@ brocode shell --tab                              # Open a persistent Android BTa
 brocode tabs                                     # List open live Android tabs (Tab1, BTab1, ...)
 brocode shell --attach BTab1                     # Reconnect to the exact same running tab (or Tab1)
 brocode exec -d oneplus "bro-gpu info"           # Run a one-shot command on a specific device
-brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."</pre>
+brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
+brocode mic start                                # Stream Android mic -> Linux PC virtual mic (ADB or --ssh &lt;ip&gt;)
+brocode mic stop                                 # Stop virtual mic &amp; restore original PC microphone</pre>
       </div>
     </section>
 
