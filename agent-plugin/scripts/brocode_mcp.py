@@ -190,7 +190,7 @@ TOOLS: list[dict[str, Any]] = [
         "name": "brocode_hardware",
         "description": (
             "Query live Android hardware capabilities and telemetry for a BroCode Linux device: "
-            "SoC, CPU cores, Vulkan 1.3 GPU (device name, memory, API version), Camera2 lenses, "
+            "SoC, CPU cores, Vulkan GPU (device name, memory, API version), Camera2 lenses, "
             "available sensors, audio mics/speakers, location providers, and runtime permission states."
         ),
         "inputSchema": {

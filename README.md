@@ -58,7 +58,7 @@
   - Supports structured JSON snapshots (`bro-sensor read gyro --json`), real-time unbuffered **NDJSON telemetry streams** (`bro-sensor stream acc --delay game`) for Python/Node/AI tools with **zero idle battery drain** (listeners auto-unregister on exit), and 2-phase AE/AF Camera2 JPEG photo capture (`bro-camera photo out.jpg`) with opt-in permissions.
 - **Built-In Android Hardware CLI Bridge (`bro-*` Commands):**
   - Interact with Android directly from Ubuntu bash via loopback (`127.0.0.1:14321`): `bro-open`/`xdg-open`, `bro-clipboard-get`/`set`, `bro-toast`, `bro-notification`, `bro-battery-status`, `bro-wifi-connectioninfo`, `bro-volume`, `bro-tts-speak`, `bro-torch`, `bro-vibrate`, `bro-share`, `bro-wake-lock`/`unlock`, and `bro-boost`.
-- **All-Core Compute Boost (`bro-boost`) & Zero-Root Vulkan 1.3 GPU / Native Compute (`bro-gpu`, `bro-native`):**
+- **All-Core Compute Boost (`bro-boost`) & Zero-Root Vulkan GPU / Native Compute (`bro-gpu`, `bro-native`):**
   - Automatic all-core parallel defaults (`MAKEFLAGS`, `CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `OMP_NUM_THREADS`) plus `bro-boost <cmd>` to hold CPU/Wi-Fi wake locks during heavy builds (preventing Android Doze/screen-off throttling).
   - Bundles a 16 KB page-aligned native ARM64 JNI engine (`libbro_compute.so`) outside PRoot that directly accesses Android's `/system/lib64/libvulkan.so` with **zero root** — verified across **Qualcomm Adreno 830** (`351 GFLOP/s` tiled FP32 GEMM, `1.74 TFLOP/s` FMA) and **ARM Mali-G615 MC5** (`150 GFLOP/s` tiled FP32 GEMM, `2.10 TFLOP/s` FMA) alongside a zero-PRoot raw-syscall filesystem engine (`56×–103×` faster `stat()` tree scans).
 - **Wi-Fi SSH Server, Live Tab Mirroring, Zero-USB Wireless ADB & PC AI Agent Plugin (`agy` & Claude Code):**
@@ -86,10 +86,10 @@ Pair once straight from **BroCU**'s notification shade (works even with **Do Not
 </p>
 
 ### 3. AMOLED Custom UI (`0%–100%` Transparency + 2D Color Picker), Device Sensors, Camera2 & Vulkan GPU
-Customize Border, UI Text, Terminal Text, Prompt (`bro@localhost`), and Background with an unlimited 2D HSV picker, dial transparency up to `100%` pure-text AMOLED mode, and access every sensor, camera lens, and Vulkan 1.3 GPU straight from Ubuntu:
+Customize Border, UI Text, Terminal Text, Prompt (`bro@localhost`), and Background with an unlimited 2D HSV picker, dial transparency up to `100%` pure-text AMOLED mode, and access every sensor, camera lens, and Vulkan-capable GPU (Vulkan 1.0–1.3+) straight from Ubuntu:
 
 <p align="center">
-  <img src="screenshots/brocode-ui-sensors.gif" width="840" alt="BroCode Linux AMOLED Custom UI, Unlimited 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan 1.3 GPU Demo" />
+  <img src="screenshots/brocode-ui-sensors.gif" width="840" alt="BroCode Linux AMOLED Custom UI, Unlimited 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan GPU Demo" />
 </p>
 
 ### 4. PC AI Agent MCP Plugin (`agy` & Claude Code) + 8-Core `bro-boost` Build Offload
@@ -132,7 +132,7 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
 | **`bro-sensor`** | `bro-sensor list` · `bro-sensor read gyro --json` · `bro-sensor stream acc -n 10 --delay game` | Inspect or read any device sensor (`acc`, `gyro`, `light`, `magnetic`, `pressure`, `proximity`, `all`) as JSON or real-time NDJSON (zero idle drain) |
 | **`bro-camera`** | `bro-camera info` · `bro-camera photo out.jpg --facing back --width 1280` · `bro-camera grant` | List Camera2 lenses and capture auto-exposed JPEG photos (`--facing back\|front`, `--id N`, `--flash on\|off`, `--quality 90`) |
 | **`bro-location`** | `bro-location` · `bro-location --provider gps --timeout 8` · `bro-location grant` | Fetch GPS / network / fused coordinates as JSON (opt-in permission) |
-| **`bro-gpu`** | `bro-gpu info` · `bro-gpu bench 1024` · `bro-gpu matmul 2048 5` · `bro-gpu fma` | Inspect Vulkan 1.3 GPU and run zero-root SPIR-V GPU compute kernels |
+| **`bro-gpu`** | `bro-gpu info` · `bro-gpu bench 1024` · `bro-gpu matmul 2048 5` · `bro-gpu fma` | Inspect device Vulkan GPU (1.0–1.3+) and run zero-root SPIR-V compute kernels |
 | **`bro-native`** | `bro-native info` · `bro-native fsbench /usr/lib --hash` · `bro-native exec ls -la` | Zero-PRoot host ARM64 NEON compute, raw-syscall tree scans, or native BusyBox exec |
 | **`bro-boost`** | `bro-boost --info` · `bro-boost <cmd>` (e.g. `make`, `cargo build`, `python3 train.py`, `ffmpeg`) | Run **any** heavy build, ML, or media command with CPU/Wi-Fi wake locks + all-core parallelism (`MAKEFLAGS`, `CARGO_BUILD_JOBS`, `CMAKE_BUILD_PARALLEL_LEVEL`, `OMP`/`OPENBLAS`/`MKL_NUM_THREADS`, `GRADLE_OPTS`), auto-releasing on exit |
 | **`bro-wake-lock`** | `bro-wake-lock` · `bro-wake-unlock` | Manually hold or release CPU/Wi-Fi wake locks |

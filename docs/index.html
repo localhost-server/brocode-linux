@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android</title>
-  <meta name="description" content="Download BroCode Linux (v0.1.0) for Android ARM64. Self-contained Ubuntu 24.04.5 LTS Linux terminal with zero root, auto-provisioned Google Antigravity CLI (agy), hardware speakerphone AEC /voice duplex, dynamic sensors/Camera2, and zero-root Vulkan 1.3 GPU compute." />
+  <meta name="description" content="Download BroCode Linux (v0.1.0) for Android ARM64. Self-contained Ubuntu 24.04.5 LTS Linux terminal with zero root, auto-provisioned Google Antigravity CLI (agy), hardware speakerphone AEC /voice duplex, dynamic sensors/Camera2, and zero-root Vulkan GPU compute." />
   <meta name="keywords" content="BroCode Linux, BroCode Android, Ubuntu 24.04 Android, Android Linux terminal, PRoot Ubuntu APK, Antigravity CLI Android, agy voice Android, Android mic speaker bridge Linux, Vulkan GPU Android Linux, ARM64 Linux terminal" />
   <meta name="robots" content="index, follow, max-image-preview:large" />
   <link rel="canonical" href="https://localhost-server.github.io/brocode-linux/" />
@@ -15,7 +15,7 @@
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="BroCode Linux" />
   <meta property="og:title" content="BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android" />
-  <meta property="og:description" content="Run Ubuntu 24.04.5 LTS on Android ARM64 in one standalone APK — zero root, Vulkan 1.3 GPU compute (351 GFLOP/s), Wi-Fi SSH tab mirroring, native audio bridge, dynamic sensors/Camera2, and MCP agent bridge for agy &amp; Claude Code." />
+  <meta property="og:description" content="Run Ubuntu 24.04.5 LTS on Android ARM64 in one standalone APK — zero root, Vulkan GPU compute (351 GFLOP/s), Wi-Fi SSH tab mirroring, native audio bridge, dynamic sensors/Camera2, and MCP agent bridge for agy &amp; Claude Code." />
   <meta property="og:url" content="https://localhost-server.github.io/brocode-linux/" />
   <meta property="og:image" content="https://localhost-server.github.io/brocode-linux/assets/social-preview.png" />
   <meta property="og:image:width" content="1280" />
@@ -24,7 +24,7 @@
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="BroCode Linux — Self-Contained Ubuntu 24.04 Linux on Android" />
-  <meta name="twitter:description" content="Standalone, zero-root Ubuntu 24.04.5 LTS ARM64 terminal for Android with Vulkan 1.3 GPU compute, Wi-Fi SSH, bro-* hardware CLI, brocu.sh PC bridge, and agy/Claude Code MCP plugin." />
+  <meta name="twitter:description" content="Standalone, zero-root Ubuntu 24.04.5 LTS ARM64 terminal for Android with Vulkan GPU compute, Wi-Fi SSH, bro-* hardware CLI, brocu.sh PC bridge, and agy/Claude Code MCP plugin." />
   <meta name="twitter:image" content="https://localhost-server.github.io/brocode-linux/assets/social-preview.png" />
 
   <!-- Schema.org SoftwareApplication + FAQPage Structured Data -->
@@ -70,7 +70,7 @@
             "name": "Does BroCode Linux require external companion apps, PulseAudio, or root access?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. BroCode Linux embeds its own terminal emulator, Android 8-16+ SELinux-compliant PRoot runtime, BusyBox, Vulkan 1.3 compute engine, and native Android AudioRecord/AudioTrack bridge inside one ~8.2 MB APK, and automatically downloads Canonical's SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs on first launch with zero root and zero external apps required."
+              "text": "No. BroCode Linux embeds its own terminal emulator, Android 8-16+ SELinux-compliant PRoot runtime, BusyBox, Vulkan compute engine, and native Android AudioRecord/AudioTrack bridge inside one ~8.2 MB APK, and automatically downloads Canonical's SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs on first launch with zero root and zero external apps required."
             }
           },
           {
@@ -271,7 +271,7 @@
     <header class="hero">
       <div class="badge">v0.1.0 &bull; Open Source (Apache-2.0) &bull; Android 8.0+</div>
       <h1>Self-Contained <span>Ubuntu 24.04 Linux</span> on Android</h1>
-      <p>Run a full Ubuntu 24.04.5 LTS terminal and Google Antigravity CLI (<code>agy</code>) directly on your Android phone or tablet — with native speakerphone AEC + Bluetooth duplex voice streaming, dynamic sensors &amp; Camera2, zero-root Vulkan 1.3 GPU compute, and zero external companion apps.</p>
+      <p>Run a full Ubuntu 24.04.5 LTS terminal and Google Antigravity CLI (<code>agy</code>) directly on your Android phone or tablet — with native speakerphone AEC + Bluetooth duplex voice streaming, dynamic sensors &amp; Camera2, zero-root Vulkan GPU compute, and zero external companion apps.</p>
 
       <div class="cta-grid">
         <a class="btn primary" href="https://github.com/localhost-server/brocode-linux/releases/latest/download/brocode-linux-0.1.0-arm64.apk">Download Android APK</a>
@@ -310,8 +310,8 @@
           <p>Auto-discovers every sensor on your device (<code>bro-sensor</code> JSON &amp; real-time NDJSON streams with zero idle battery drain), captures Camera2 JPEG photos (<code>bro-camera photo</code>), queries GPS/fused location (<code>bro-location</code>), and summarizes all hardware via <code>bro-hardware</code>.</p>
         </div>
         <div class="card">
-          <h3>Zero-Root Vulkan 1.3 GPU &amp; Native Compute</h3>
-          <p>Includes a 16 KB page-aligned native engine (<code>libbro_compute.so</code>) outside PRoot with direct <code>/system/lib64/libvulkan.so</code> GPU compute (<code>bro-gpu</code>: <strong>351 GFLOP/s</strong> Adreno 830 / <strong>150 GFLOP/s</strong> Mali-G615), zero-PRoot NEON/filesystem offload (<code>bro-native</code>), and all-core wake-lock builds (<code>bro-boost</code> — full 8-core <code>clang -O3</code> C builds like <code>zstd</code> in <strong>6.35s</strong>).</p>
+          <h3>Zero-Root Vulkan GPU &amp; Native Compute</h3>
+          <p>Includes a 16 KB page-aligned native engine (<code>libbro_compute.so</code>) outside PRoot with direct <code>/system/lib64/libvulkan.so</code> SPIR-V 1.0 GPU compute on Vulkan 1.0–1.3+ capable devices (<code>bro-gpu</code> — measured <strong>351 GFLOP/s</strong> on Adreno 830 / <strong>150 GFLOP/s</strong> on Mali-G615), zero-PRoot NEON/filesystem offload (<code>bro-native</code>), and all-core wake-lock builds (<code>bro-boost</code> — full 8-core <code>clang -O3</code> C builds like <code>zstd</code> in <strong>6.35s</strong>).</p>
         </div>
         <div class="card">
           <h3>Built-In Android Hardware CLI (<code>bro-*</code>)</h3>
@@ -343,10 +343,10 @@
           </div>
         </div>
         <div class="showcase-card">
-          <img src="assets/brocode-ui-sensors.gif" alt="BroCode Linux AMOLED 100% Transparent Custom UI, 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan 1.3 GPU" loading="lazy" />
+          <img src="assets/brocode-ui-sensors.gif" alt="BroCode Linux AMOLED 100% Transparent Custom UI, 2D HSV Color Picker, Dynamic Sensors, Camera2 and Vulkan GPU" loading="lazy" />
           <div class="sc-body">
             <h3>AMOLED Custom UI, Sensors, Camera2 &amp; Vulkan GPU</h3>
-            <p>Pick any color via the 2D HSV picker (UI, Terminal Text, <code>bro@localhost</code> prompt), dial transparency up to <code>100%</code> pure-text AMOLED mode, and access live NDJSON sensors (<code>bro-sensor</code>), Camera2 photos (<code>bro-camera</code>), and Vulkan 1.3 GPU compute (<code>bro-gpu</code>).</p>
+            <p>Pick any color via the 2D HSV picker (UI, Terminal Text, <code>bro@localhost</code> prompt), dial transparency up to <code>100%</code> pure-text AMOLED mode, and access live NDJSON sensors (<code>bro-sensor</code>), Camera2 photos (<code>bro-camera</code>), and Vulkan GPU compute (<code>bro-gpu</code>).</p>
           </div>
         </div>
         <div class="showcase-card">
@@ -486,7 +486,7 @@ bro-camera photo desk.jpg --facing back --width 1280  # Capture auto-exposed JPE
 bro-location --provider auto --timeout 8    # Fetch GPS/network/fused JSON (run 'bro-location grant' first)
 bro-boost &lt;cmd&gt;                             # Wrap ANY command (make, cargo build, python3 train.py, ffmpeg, gradlew)
                                             #   with CPU/Wi-Fi wake locks + all-core flags (run 'bro-boost --info' for details)
-bro-gpu bench 1024                          # Zero-root Vulkan 1.3 GPU vs NEON CPU benchmark
+bro-gpu bench 1024                          # Zero-root Vulkan GPU vs NEON CPU benchmark
 bro-native fsbench /usr/lib --hash          # Zero-PRoot raw-syscall directory &amp; hash benchmark
 bro-setup-storage                           # Opt-in mount /sdcard -&gt; ~/storage/* (bro-unlink-storage to isolate)
 agy                                         # Launch Google Antigravity CLI (run /voice to talk)
@@ -520,7 +520,7 @@ powershell -ExecutionPolicy Bypass -File .\brocu.ps1 shell --tab     # Native Wi
       <p class="sec-sub">Common questions about BroCode Linux, voice routing, and device compatibility.</p>
       <details open>
         <summary>Does BroCode Linux require external companion apps, PulseAudio, or root?</summary>
-        <p>No. BroCode Linux is completely standalone. It embeds its own terminal emulator, SELinux-compliant PRoot binary, BusyBox, native Android audio bridge (with hardware speakerphone AEC &amp; Bluetooth duplex), and Vulkan 1.3 compute engine inside one <code>~8.2 MB</code> APK, and fetches Canonical&apos;s official SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs automatically on first launch.</p>
+        <p>No. BroCode Linux is completely standalone. It embeds its own terminal emulator, SELinux-compliant PRoot binary, BusyBox, native Android audio bridge (with hardware speakerphone AEC &amp; Bluetooth duplex), and Vulkan compute engine inside one <code>~8.2 MB</code> APK, and fetches Canonical&apos;s official SHA-256-verified Ubuntu 24.04.5 LTS ARM64 rootfs automatically on first launch.</p>
       </details>
       <details>
         <summary>How do I switch between device mic/speaker, Bluetooth earbuds, or USB-C headsets?</summary>

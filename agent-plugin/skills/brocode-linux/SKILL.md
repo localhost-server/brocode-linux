@@ -4,7 +4,7 @@ description: >-
   Comprehensive guide for using the BroCode Linux MCP server (`brocode`) and PC CLI (`brocode`)
   to discover connected Android devices running BroCode Linux (Ubuntu 24.04 ARM64), offload
   heavy builds, cross-compile linux/amd64 PC binaries (Go, C/C++, Rust) on fast Snapdragon/ARM64
-  Android devices, sync files, inspect Vulkan 1.3 GPU/sensors/Camera2, and run commands inside
+  Android devices, sync files, inspect Vulkan GPU/sensors/Camera2, and run commands inside
   Ubuntu or visible Android terminal tabs. Use whenever offloading builds or controlling a
   BroCode Linux phone or tablet from a PC.
 ---
@@ -86,7 +86,7 @@ Pass any standard build or test command (`pytest -n auto`, `npm run build`, `mak
 
 Inside `brocode_exec`, all native BroCode Linux `bro-*` commands are on `PATH`:
 - **Hardware inventory:** `brocode_hardware` (or `bro-hardware --json`)
-- **Vulkan 1.3 GPU & native compute:** `bro-gpu info`, `bro-gpu bench 1024`, `bro-native fsbench /usr/lib --hash`
+- **Vulkan GPU & native compute:** `bro-gpu info`, `bro-gpu bench 1024`, `bro-native fsbench /usr/lib --hash`
 - **Sensors:** `bro-sensor list`, `bro-sensor read gyro --json`, `bro-sensor stream acc -n 10 --delay game`
 - **Camera2 photos:** `bro-camera photo /tmp/shot.jpg --facing back --width 1280` (then `brocode_pull` `/tmp/shot.jpg` to the PC)
 - **Audio & volume:** `bro-audio devices`, `bro-audio test-mic 2`, `bro-volume 50%`, `bro-tts-speak "Build complete"`

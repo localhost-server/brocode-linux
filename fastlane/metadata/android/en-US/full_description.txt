@@ -2,7 +2,7 @@ BroCode Linux (BroCU) is a self-contained Ubuntu 24.04.5 LTS ARM64 Linux termina
 
 Key Capabilities:
 • Self-Contained Ubuntu 24.04.5 LTS (ARM64): Lightweight ~8.2 MB APK bundling SELinux-compliant PRoot (Android 8–16+ with 64 KB compatibility fallback) and static BusyBox; automatically downloads and SHA-256-verifies Canonical's official Ubuntu 24.04.5 LTS ARM64 rootfs on first launch with sudo, apt/pkg, git, curl, python3, adb, and pip ready out of the box.
-• Zero-Root Vulkan 1.3 GPU & Native Compute: Run SPIR-V GPU compute kernels (bro-gpu), zero-PRoot host ARM64 NEON / filesystem scans (bro-native), and all-core wake-lock builds (bro-boost).
+• Zero-Root Vulkan GPU & Native Compute: Run SPIR-V compute kernels on Vulkan-capable GPUs (bro-gpu), zero-PRoot host ARM64 NEON / filesystem scans (bro-native), and all-core wake-lock builds (bro-boost).
 • Native Android Audio Bridge: Drop-in pw-record, pw-play, arecord, aplay, parec, paplay, pactl, and bro-audio shims bridging Android AudioRecord (hardware AEC & NS) and AudioTrack into Ubuntu — supporting built-in speakerphone AEC, USB-C, and Bluetooth SCO/LE Audio duplex.
 • Dynamic Hardware & Sensor CLI (bro-*): Access every sensor on your device (bro-sensor JSON & real-time NDJSON streams with zero idle drain), Camera2 photos (bro-camera), GPS/location (bro-location), volume, flashlight, TTS, clipboard, notifications, battery, and Wi-Fi info straight from bash.
 • Wi-Fi SSH Server & Live Tab Mirroring: Built-in OpenSSH toggle (:8022) with editable custom or auto-generated password, connected-IP shell prompt (bro@<wifi-ip>:~$), live two-way SSH1/SSH2 tabs that cleanly disconnect on tab close or toggle OFF, plus Zero-USB Wireless ADB (Android 11+) notification pairing & fixed-port restart.
