@@ -170,6 +170,9 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
    - Use **⋮ → Backup `/home/bro`** / **Restore Backup** to save or restore `.tar.gz` snapshots in `/sdcard/Download` using **all CPU cores (`pigz`)**.
 
 ### 2. AI Agent Plugin (`agy` & Claude Code) + `brocode` PC CLI
+
+[![M8ven Score](https://m8ven.ai/badge/mcp/localhost-server-brocode-linux-vgw4vu?v=1114ca52e7a9f21d0b0aab6091654f47)](https://m8ven.ai/mcp/localhost-server-brocode-linux-vgw4vu?s=readme)
+
 Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover connected Android phones/tablets, open or reconnect to persistent Android tabs (`BTab` / `Tab`), offload heavy builds or `linux/amd64` cross-compilations with `bro-boost`, sync files, and inspect Vulkan GPU/sensor hardware via **13 native MCP tools** (pure Python 3 stdlib — zero pip dependencies).
 
 - **Fastest setup — ask your AI agent:**
