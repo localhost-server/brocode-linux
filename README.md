@@ -171,6 +171,8 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
 
 ### 2. AI Agent Plugin (`agy` & Claude Code) + `brocode` PC CLI
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-localhost-server-brocode-linux-7611bc95/badge.svg)](https://www.tensorblock.co/mcp/servers/github-localhost-server-brocode-linux-7611bc95)
+
 [![M8ven Score](https://m8ven.ai/badge/mcp/localhost-server-brocode-linux-vgw4vu?v=1114ca52e7a9f21d0b0aab6091654f47)](https://m8ven.ai/mcp/localhost-server-brocode-linux-vgw4vu?s=readme)
 [![Glama MCP Server](https://img.shields.io/badge/Glama-MCP%20Server-6366f1?style=flat-square)](https://glama.ai/mcp/servers/localhost-server/brocode-linux)
 
