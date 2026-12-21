@@ -41,6 +41,8 @@ class MockBroCodeBridge:
         self.resize_events: list[dict] = []
         self.terminal_inputs: list[str] = []
         self.opened_tabs: list[str] = []
+        self.played_audio_bytes = bytearray()
+        self.played_audio_qs: dict[str, list[str]] = {}
         self._thread = threading.Thread(target=self._serve, name="MockBridge", daemon=True)
         self._thread.start()
 
@@ -192,6 +194,18 @@ class MockBroCodeBridge:
                 conn.sendall(hdr + (b"\x01\x02" * 640))
                 return
 
+            if path == "/api/audio/play":
+                self.played_audio_qs = qs
+                played = bytearray(body)
+                while True:
+                    chunk = conn.recv(4096)
+                    if not chunk:
+                        break
+                    played.extend(chunk)
+                self.played_audio_bytes.extend(played)
+                self._send_json(conn, 200, {"ok": True, "bytesPlayed": len(played)})
+                return
+
             if path == "/shell":
                 tab_label = qs.get("attach", [""])[0] or ("BTab1" if qs.get("tab", ["0"])[0] == "1" else "")
                 hdr = (
@@ -277,7 +291,7 @@ def run_tests() -> None:
 
         ex = core.exec_on_device("echo hi", boost=True)
         assert ex["exitCode"] == 0 and "bro-boost" in ex["stdout"], f"bad exec: {ex}"
-        print("[PASS] 1/6 core bridge helpers")
+        print("[PASS] 1/7 core bridge helpers")
 
         # 2. PersistentPtySession open, send, read, resize, close
         sess = core.PersistentPtySession(session_id="ci", dev=dev, cols=100, rows=30, mirror_tab=True)
@@ -297,7 +311,7 @@ def run_tests() -> None:
             assert "bye" in bye["output"], f"missing bye: {bye}"
         finally:
             sess.close()
-        print("[PASS] 2/6 PersistentPtySession duplex + resize")
+        print("[PASS] 2/7 PersistentPtySession duplex + resize")
 
         # 3. CLI parser + Win32 raw console context manager + piped shell E2E
         parser = cli.build_parser()
@@ -326,9 +340,9 @@ def run_tests() -> None:
         out_text = proc.stdout.decode("utf-8", errors="replace")
         assert proc.returncode == 0, f"cli shell rc={proc.returncode} stderr={proc.stderr.decode('utf-8', 'replace')}"
         assert "ECHO:hello_win" in out_text and "bye" in out_text, f"unexpected cli shell output: {out_text!r}"
-        print("[PASS] 3/6 CLI parser + interactive/piped shell E2E")
+        print("[PASS] 3/7 CLI parser + interactive/piped shell E2E")
 
-        # 4. MCP server real stdio JSON-RPC (initialize + tools/list verifying all 13 tools)
+        # 4. MCP server real stdio JSON-RPC (initialize + tools/list verifying all 14 tools)
         mcp_script = SCRIPTS_DIR / "brocode_mcp.py"
         mcp_proc = subprocess.Popen(
             [sys.executable, str(mcp_script)],
@@ -348,36 +362,118 @@ def run_tests() -> None:
             r2 = json.loads(mcp_proc.stdout.readline())
             assert r1["result"]["serverInfo"]["name"] == "brocode-linux", f"bad init: {r1}"
             tool_names = [t["name"] for t in r2["result"]["tools"]]
-            assert len(tool_names) == 13, f"expected 13 MCP tools, got {len(tool_names)}: {tool_names}"
-            assert "brocode_list_tabs" in tool_names and "brocode_session_open" in tool_names
+            assert len(tool_names) == 14, f"expected 14 MCP tools, got {len(tool_names)}: {tool_names}"
+            assert "brocode_list_tabs" in tool_names and "brocode_session_open" in tool_names and "brocode_reverse" in tool_names
         finally:
             mcp_proc.terminate()
             try:
                 mcp_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 mcp_proc.kill()
-        print("[PASS] 4/6 MCP server stdio JSON-RPC (13 tools)")
+        print("[PASS] 4/7 MCP server stdio JSON-RPC (14 tools)")
 
-        # 5. brocode mic parser & live /api/audio/record streaming
+        # 5. brocode mic / speaker / audio parser & live /api/audio/{record,play} streaming
         mic_parsed = parser.parse_args(["mic", "start", "-d", "mockphone", "--rate", "16000"])
         assert mic_parsed.mic_action == "start" and mic_parsed.device == "mockphone" and mic_parsed.rate == 16000
         mic_ssh = parser.parse_args(["mic", "start", "--ssh", "192.168.1.50", "--ssh-port", "8022"])
         assert mic_ssh.ssh == "192.168.1.50" and mic_ssh.ssh_port == 8022
+        spk_parsed = parser.parse_args(["speaker", "start", "-d", "mockphone", "--rate", "48000", "--channels", "2"])
+        assert spk_parsed.speaker_action == "start" and spk_parsed.rate == 48000 and spk_parsed.channels == 2
+        aud_parsed = parser.parse_args(["headset", "start", "-d", "mockphone", "--mic-rate", "16000", "--speaker-rate", "48000"])
+        assert aud_parsed.audio_action == "start" and aud_parsed.mic_rate == 16000 and aud_parsed.speaker_rate == 48000
         got_pcm = bytearray()
         cli._stream_mic_chunks("127.0.0.1", bridge.port, 16000, lambda b: (got_pcm.extend(b), True)[1])
         assert len(got_pcm) == 1280 and got_pcm[:4] == b"\x01\x02\x01\x02", f"bad mic pcm: {len(got_pcm)}"
-        print("[PASS] 5/6 brocode mic parser + /api/audio/record stream")
+        spk_chunks = iter([b"\x10\x20\x30\x40" * 320, b"\x50\x60\x70\x80" * 160, b""])
+        spk_res = cli._stream_speaker_pcm("127.0.0.1", bridge.port, 48000, 2, 0.9, lambda: next(spk_chunks))
+        assert spk_res.get("ok") and spk_res.get("bytesPlayed") == 1920, f"bad speaker resp: {spk_res}"
+        assert len(bridge.played_audio_bytes) == 1920 and bridge.played_audio_qs.get("rate") == ["48000"]
+        print("[PASS] 5/7 brocode mic/speaker/audio parser + /api/audio/{record,play} stream")
 
-        # 6. Platform-specific helpers (_local_ipv4_subnets & _adb_bin)
+        # 6. Multi-device fleet primitives (--all exec/push + brocode reverse)
+        ex_all_p = parser.parse_args(["exec", "--all", "--boost", "--json", "--", "uname", "-a"])
+        assert ex_all_p.all and ex_all_p.boost and ex_all_p.json
+        ex_csv_p = parser.parse_args(["exec", "-d", "oneplus,lenovo", "--", "nproc"])
+        assert ex_csv_p.device == "oneplus,lenovo" and cli._is_multi_device(ex_csv_p.device, False)
+        push_all_p = parser.parse_args(["push", "--all", "./src", "/home/bro/src"])
+        assert push_all_p.all and push_all_p.local_path == "./src" and push_all_p.remote_path == "/home/bro/src"
+        rev_fwd_p = parser.parse_args(["reverse", "9500", "--all"])
+        assert rev_fwd_p.remote_port == 9500 and rev_fwd_p.local_port is None and rev_fwd_p.all
+        rev_map_p = parser.parse_args(["reverse", "9500", "9600", "-d", "oneplus,lenovo"])
+        assert rev_map_p.remote_port == 9500 and rev_map_p.local_port == 9600 and rev_map_p.device == "oneplus,lenovo"
+        rev_rm_p = parser.parse_args(["reverse", "--remove", "9500", "--all"])
+        assert rev_rm_p.remove and rev_rm_p.remote_port == 9500 and rev_rm_p.all
+        rev_ls_p = parser.parse_args(["reverse", "--list", "--all"])
+        assert rev_ls_p.list and rev_ls_p.all
+
+        dev2 = {**dev, "serial": "127.0.0.1:5001", "alias": "mocktab", "deviceModel": "MockTab", "totalMemMb": 8192}
+        old_discover = core.discover_devices
+        old_run_cmd = core._run_cmd
+        try:
+            core.discover_devices = lambda scan_lan=False: [dev, dev2]
+            resolved_all = core.resolve_devices(all_devices=True)
+            assert [d["alias"] for d in resolved_all] == ["mockphone", "mocktab"], f"bad resolve_devices: {resolved_all}"
+            resolved_csv = core.resolve_devices(devices="mocktab,mockphone,mocktab")
+            assert [d["alias"] for d in resolved_csv] == ["mocktab", "mockphone"], f"bad csv resolve: {resolved_csv}"
+
+            # Parallel exec_on_devices across 2 devices
+            f_exec = core.exec_on_devices("echo fleet_ok", all_devices=True, boost=True)
+            assert f_exec["ok"] and f_exec["total"] == 2 and f_exec["succeeded"] == 2, f"bad fleet exec: {f_exec}"
+            assert all("bro-boost" in r["stdout"] for r in f_exec["results"]), f"missing boost: {f_exec}"
+
+            # Parallel push_to_devices (pack once, upload to 2 devices)
+            with tempfile.TemporaryDirectory(prefix="brocode_fleet_push_") as td:
+                f1 = Path(td) / "worker.txt"
+                f1.write_text("hello fleet\n", encoding="utf-8")
+                f_push = core.push_to_devices(str(f1), "/tmp/worker.txt", all_devices=True)
+                assert f_push["ok"] and f_push["total"] == 2 and f_push["filesTransferred"] == 1, f"bad fleet push: {f_push}"
+
+            # Parallel reverse_ports (ADB forward/list/remove/remove_all + non-ADB error isolation)
+            adb_calls: list[list[str]] = []
+
+            def _fake_adb(args_list: list[str], timeout: float = 15.0) -> tuple[int, str, str]:
+                adb_calls.append(list(args_list))
+                if "--list" in args_list:
+                    return 0, "(reverse) tcp:9500 tcp:9500\n", ""
+                return 0, "", ""
+
+            core._run_cmd = _fake_adb
+            adb_dev1 = {**dev, "transport": "adb", "serial": "192.168.1.10:5000", "alias": "oneplus"}
+            adb_dev2 = {**dev2, "transport": "adb", "serial": "192.168.1.11:5000", "alias": "lenovo"}
+            lan_dev = {**dev2, "transport": "http", "serial": "192.168.1.12", "alias": "lanonly"}
+
+            r_fwd = core.reverse_ports(remote_port=9500, local_port=9600, _resolved_devs=[adb_dev1, adb_dev2])
+            assert r_fwd["ok"] and r_fwd["succeeded"] == 2, f"bad reverse forward: {r_fwd}"
+            assert ["adb", "-s", "192.168.1.10:5000", "reverse", "tcp:9500", "tcp:9600"] in adb_calls
+            assert ["adb", "-s", "192.168.1.11:5000", "reverse", "tcp:9500", "tcp:9600"] in adb_calls
+
+            r_ls = core.reverse_ports(list_only=True, _resolved_devs=[adb_dev1])
+            assert r_ls["ok"] and r_ls["results"][0]["forwards"] == [{"remote": "tcp:9500", "local": "tcp:9500"}]
+
+            r_rm = core.reverse_ports(remote_port=9500, remove=True, _resolved_devs=[adb_dev1])
+            assert r_rm["ok"] and ["adb", "-s", "192.168.1.10:5000", "reverse", "--remove", "tcp:9500"] in adb_calls
+
+            r_rm_all = core.reverse_ports(remove_all=True, _resolved_devs=[adb_dev1])
+            assert r_rm_all["ok"] and ["adb", "-s", "192.168.1.10:5000", "reverse", "--remove-all"] in adb_calls
+
+            # Mixed ADB + non-ADB: ADB succeeds, non-ADB fails cleanly without aborting ADB
+            r_mix = core.reverse_ports(remote_port=9500, _resolved_devs=[adb_dev1, lan_dev])
+            assert not r_mix["ok"] and r_mix["succeeded"] == 1 and r_mix["failed"] == 1, f"bad mixed reverse: {r_mix}"
+        finally:
+            core.discover_devices = old_discover
+            core._run_cmd = old_run_cmd
+        print("[PASS] 6/7 fleet --all exec/push + brocode reverse")
+
+        # 7. Platform-specific helpers (_local_ipv4_subnets & _adb_bin)
         _ = core._local_ipv4_subnets()
         _ = core._adb_bin()
-        print(f"[PASS] 6/6 platform helpers on {sys.platform} ({os.name})")
+        print(f"[PASS] 7/7 platform helpers on {sys.platform} ({os.name})")
     finally:
         core.BRIDGE_PORT = old_port
         core.resolve_device = old_resolve
         bridge.close()
 
-    print("\nALL 6/6 CROSS-PLATFORM CI TESTS PASSED.")
+    print("\nALL 7/7 CROSS-PLATFORM CI TESTS PASSED.")
 
 
 if __name__ == "__main__":

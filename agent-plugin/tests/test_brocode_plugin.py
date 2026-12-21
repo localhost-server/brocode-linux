@@ -33,6 +33,7 @@ EXPECTED_TOOLS = {
     "brocode_sync_and_build",
     "brocode_push",
     "brocode_pull",
+    "brocode_reverse",
     "brocode_hardware",
     "brocode_open_tab",
     "brocode_session_open",
@@ -239,7 +240,7 @@ def test_mcp_protocol_and_live_devices() -> str:
         is_err, ex2 = client.call_tool("brocode_exec", {"device": target, "command": "echo BOOST_OK", "boost": True})
         assert not is_err and ex2["exitCode"] == 0 and "BOOST_OK" in ex2["stdout"], f"boost exec failed: {ex2}"
 
-        print("  OK: MCP protocol (13 tools), list_devices, hardware, exec, and bro-boost PASSED.")
+        print("  OK: MCP protocol (14 tools), list_devices, hardware, exec, and bro-boost PASSED.")
         return target
     finally:
         client.close()

@@ -225,7 +225,7 @@ except Exception:
 }
 
 Write-Host ""
-Write-Host "BroCode Linux Agent Plugin installed! Open a new agy, Claude Code, or PowerShell session to use all 13 brocode_* MCP tools and 'brocode' CLI."
+Write-Host "BroCode Linux Agent Plugin installed! Open a new agy, Claude Code, or PowerShell session to use all 14 brocode_* MCP tools and 'brocode' CLI."
 if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
     Write-Host "Tip: Install Android Platform-Tools (adb) if not yet installed: winget install Google.PlatformTools"
 }

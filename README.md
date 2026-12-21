@@ -64,7 +64,7 @@
 - **Wi-Fi SSH Server, Live Tab Mirroring, Zero-USB Wireless ADB & PC AI Agent Plugin (`agy` & Claude Code):**
   - Built-in **⋮ → SSH Server (Wi-Fi)** ON/OFF toggle (`:8022`) with editable custom/auto-generated password (`COPY · EDIT · NEW`), automatic connected-IP shell prompt (`bro@<wifi-ip>:~$`), active session disconnect on toggle OFF or tab `×` close, and **Stream SSH to Tabs** to auto-open live two-way `SSH1`/`SSH2` tabs (no ADB needed).
   - Built-in **⋮ → Wireless ADB** (Android 11+) with automatic mDNS port detection, inline notification pairing (works even in Do Not Disturb), and 1-tap `adb tcpip` fixed-port restart — zero USB cable required.
-  - Bundles a dual-compatible PC **AI Agent Plugin** ([`agent-plugin/`](agent-plugin/)) for both **Antigravity (`agy`)** and **Claude Code** plus the **`brocode`** PC CLI — exposing **13 native MCP tools** for auto-discovery, persistent disconnect-safe Android tabs (`BTab` & `Tab` via `bro-tab-broker` — reconnect anytime with `brocode tabs` / `brocode shell --attach <tab>`), `bro-boost` build offload (`linux/amd64` cross-compilation), file push/pull, and Android hardware/GPU control.
+  - Bundles a dual-compatible PC **AI Agent Plugin** ([`agent-plugin/`](agent-plugin/)) for both **Antigravity (`agy`)** and **Claude Code** plus the **`brocode`** PC CLI — exposing **14 native MCP tools** for auto-discovery, persistent disconnect-safe Android tabs (`BTab` & `Tab` via `bro-tab-broker` — reconnect anytime with `brocode tabs` / `brocode shell --attach <tab>`), multi-device parallel fleet fan-out (`--all` push/exec + `brocode reverse` port tunneling), `bro-boost` build offload (`linux/amd64` cross-compilation), file push/pull, and Android hardware/GPU control.
   - Keeps `/sdcard` isolated by default until you explicitly enable **Storage (`/sdcard`)** in the `⋮` menu, backed by a recursive-`rm` safety guard, 1-tap multi-core **`pigz`** `/home/bro` `.tar.gz` backup/restore, and smart multi-device [`brocu.sh`](brocu.sh) with automatic LAN discovery (`scan`, ports `5000–6000`).
 
 ---
@@ -93,7 +93,7 @@ Customize Border, UI Text, Terminal Text, Prompt (`bro@localhost`), and Backgrou
 </p>
 
 ### 4. PC AI Agent MCP Plugin (`agy` & Claude Code) + 8-Core `bro-boost` Build Offload
-Let Antigravity (`agy`) or Claude Code on your PC discover connected Android phones/tablets via **13 native MCP tools**, sync your workspace, cross-compile `linux/amd64` binaries across all CPU cores with `bro-boost`, and stream artifacts straight back to your PC:
+Let Antigravity (`agy`) or Claude Code on your PC discover connected Android phones/tablets via **14 native MCP tools**, sync your workspace, cross-compile `linux/amd64` binaries across all CPU cores with `bro-boost`, and stream artifacts straight back to your PC:
 
 <p align="center">
   <img src="screenshots/brocode-mcp-offload.gif" width="840" alt="BroCode Linux PC AI Agent MCP Plugin and 8-Core bro-boost Cross-Compile Offload Demo" />
@@ -178,9 +178,9 @@ All Android hardware & utility commands work straight from Ubuntu bash (and retu
   <img width="380" height="200" src="https://glama.ai/mcp/servers/localhost-server/brocode-linux/badge" alt="BroCode Linux MCP server on Glama" />
 </a>
 
-> Browse the 13 MCP tools and quality score on the [Glama MCP Server listing](https://glama.ai/mcp/servers/localhost-server/brocode-linux) or test it via [MCP Inspector](https://glama.ai/mcp/inspector).
+> Browse the 14 MCP tools and quality score on the [Glama MCP Server listing](https://glama.ai/mcp/servers/localhost-server/brocode-linux) or test it via [MCP Inspector](https://glama.ai/mcp/inspector).
 
-Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover connected Android phones/tablets, open or reconnect to persistent Android tabs (`BTab` / `Tab`), offload heavy builds or `linux/amd64` cross-compilations with `bro-boost`, sync files, and inspect Vulkan GPU/sensor hardware via **13 native MCP tools** (pure Python 3 stdlib — zero pip dependencies).
+Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover connected Android phones/tablets, open or reconnect to persistent Android tabs (`BTab` / `Tab`), orchestrate parallel multi-device worker fleets (`--all` push/exec + `adb reverse` tunnels), offload heavy builds or `linux/amd64` cross-compilations with `bro-boost`, sync files, and inspect Vulkan GPU/sensor hardware via **14 native MCP tools** (pure Python 3 stdlib — zero pip dependencies).
 
 - **Fastest setup — ask your AI agent:**
   > *"Check `https://github.com/localhost-server/brocode-linux` and set up the BroCode Linux agent plugin on this PC."*
@@ -196,7 +196,7 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   .\brocode-linux\agent-plugin\install.ps1         # Auto-detect (or pass: -Agy | -Claude | -All | -CliOnly)
   ```
 - **Direct Claude Code plugin flag** (without running the installer): `claude --plugin-dir ./brocode-linux/agent-plugin`
-- **Included MCP tools (13):** `brocode_list_devices`, `brocode_list_tabs`, `brocode_exec`, `brocode_sync_and_build`, `brocode_push`, `brocode_pull`, `brocode_hardware`, `brocode_open_tab`, plus persistent interactive PTY tools (`brocode_session_open` with `mirror_tab=true` or `attach_tab="BTab1"`, `brocode_session_send`, `brocode_session_read`, `brocode_session_list`, `brocode_session_close`).
+- **Included MCP tools (14):** `brocode_list_devices`, `brocode_list_tabs`, `brocode_exec` (single or parallel fleet via `all_devices`), `brocode_sync_and_build`, `brocode_push` (single or parallel fleet via `all_devices`), `brocode_pull`, `brocode_reverse` (single or fleet `adb reverse` port tunneling), `brocode_hardware`, `brocode_open_tab`, plus persistent interactive PTY tools (`brocode_session_open` with `mirror_tab=true` or `attach_tab="BTab1"`, `brocode_session_send`, `brocode_session_read`, `brocode_session_list`, `brocode_session_close`).
 - **PC CLI quick examples:**
   ```bash
   brocode devices                         # Auto-discover phones & tablets (USB/Wireless ADB or LAN)
@@ -204,15 +204,23 @@ Let **Antigravity (`agy`)** or **Claude Code** on your PC automatically discover
   brocode tabs                            # List open live Android tabs (Tab1, BTab1, ...)
   brocode shell --attach BTab1            # Reconnect to the exact same running tab (even Tab1)
   brocode exec -d oneplus "bro-gpu info"  # Run a one-shot command on a specific device
+  brocode push --all ./worker /home/bro/w # Pack once & push in parallel to every connected device
+  brocode exec --all --boost "nproc"      # Run a command in parallel across your entire fleet
+  brocode reverse 9500 --all              # Tunnel PC :9500 -> Android 127.0.0.1:9500 on all ADB devices
   brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
   brocode mic start                       # Stream Android mic as a Linux PC virtual mic ('brocode_mic')
-  brocode mic start --ssh 192.168.1.50    # Same over Wi-Fi SSH (:8022) with ADB completely disabled
-  brocode mic stop                        # Stop streaming & restore your PC's original default mic
+  brocode speaker start                   # Stream PC audio output to Android speaker/earbuds ('brocode_speaker')
+  brocode audio start                     # 2-way headset mode: BOTH Android mic + speaker in one command
+  brocode audio start --ssh 192.168.1.50  # Same over Wi-Fi SSH (:8022) with ADB completely disabled
+  brocode audio stop                      # Stop mic + speaker streams & restore PC audio defaults
   ```
-- **Android-to-PC Wireless Microphone (`brocode mic`):**
-  - Streams raw `16 kHz s16le` audio from your Android phone/tablet's active mic (built-in, USB-C headset, or Bluetooth) through BroCode's encrypted loopback tunnel — either **USB/Wireless ADB** (`brocode mic start`) or **Wi-Fi SSH** (`brocode mic start --ssh <ip>`, zero ADB needed) — so Android's `:14321` bridge stays strictly loopback-only and never opens an unauthenticated LAN port.
-  - **Linux (PulseAudio / PipeWire-Pulse):** Automatically creates a native virtual microphone (`brocode_mic`), sets it as your default PC input, runs persistently via `systemd --user`, and restores your original PC mic on `brocode mic stop`.
-  - **Windows / macOS:** Run `brocode mic stream` to pipe raw `16 kHz s16le` mono PCM straight to `stdout` for any virtual audio cable (VB-Cable / BlackHole), `ffplay`, or OBS.
+- **2-Way Wireless Android Audio (`brocode mic`, `brocode speaker`, `brocode audio` / `brocode headset`):**
+  - Streams raw PCM bidirectionally between your PC and your Android device's active mic/speaker (built-in, USB-C headset, or Bluetooth earbuds) through BroCode's encrypted loopback tunnel — either **USB/Wireless ADB** (`brocode audio start`) or **Wi-Fi SSH** (`brocode audio start --ssh <ip>`, zero ADB needed) — so Android's `:14321` bridge stays strictly loopback-only and never opens an unauthenticated LAN port.
+  - **Linux (PulseAudio / PipeWire-Pulse):**
+    - `brocode mic start` creates a native virtual microphone (`brocode_mic`) and sets it as your default PC input.
+    - `brocode speaker start` creates a native virtual output sink (`brocode_speaker`), sets it as your default PC output (moving active apps over so PC speakers stay silent), and streams PC audio live to your phone/earbuds.
+    - `brocode audio start` (alias: `brocode headset start`) launches both together persistently via `systemd --user`; `brocode audio stop` cleanly restores your original PC mic and speaker.
+  - **Windows / macOS:** Use `brocode mic stream` (raw `16 kHz s16le` mono PCM to `stdout`) and `brocode speaker play` (raw `s16le` PCM from `stdin`) with any virtual audio cable (VB-Cable / BlackHole), `ffmpeg`, `ffplay`, or OBS.
 
 ### 3. From a PC via PC Bridge Script ([`brocu.sh`](https://raw.githubusercontent.com/localhost-server/brocode-linux/main/brocu.sh) / [`brocu.ps1`](brocu.ps1))
 Requires `adb` and `python3` on your PC (**Windows 10/11, Linux, or macOS** — plus `curl` for standalone `brocu.sh`).

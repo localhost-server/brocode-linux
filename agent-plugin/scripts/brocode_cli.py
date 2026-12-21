@@ -64,11 +64,50 @@ def _clean_remainder_cmd(tokens: list[str]) -> str:
     return " ".join(cleaned).strip()
 
 
+def _is_multi_device(device: str | None, all_flag: bool = False) -> bool:
+    if all_flag:
+        return True
+    if not device:
+        return False
+    s = device.strip()
+    return s.lower() == "all" or "," in s
+
+
 def cmd_exec(args: argparse.Namespace) -> int:
     command = _clean_remainder_cmd(args.command)
     if not command:
-        print("Usage: brocode exec [-d <device>] [--boost] [--cwd <dir>] -- <command>", file=sys.stderr)
+        print("Usage: brocode exec [-d <device|d1,d2|all> | --all] [--boost] [--cwd <dir>] -- <command>", file=sys.stderr)
         return 2
+    if _is_multi_device(args.device, getattr(args, "all", False)):
+        fleet = core.exec_on_devices(
+            cmd=command,
+            devices=args.device,
+            all_devices=bool(getattr(args, "all", False)),
+            cwd=args.cwd,
+            boost=args.boost,
+            timeout_sec=args.timeout,
+            keep_background=args.bg,
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(fleet, indent=2))
+            return 0 if fleet.get("ok") else 1
+        for r in fleet["results"]:
+            status_tag = f"exit={r['exitCode']}" if "error" not in r else "ERROR"
+            print(f"=== [{r['device']} · {r['deviceModel']}] {status_tag} ({r['elapsedMs']}ms) ===")
+            if r.get("stdout"):
+                out = r["stdout"]
+                sys.stdout.write(out if out.endswith("\n") else out + "\n")
+            if r.get("stderr"):
+                err = r["stderr"]
+                sys.stderr.write(f"[{r['device']} stderr] " + (err if err.endswith("\n") else err + "\n"))
+            if r.get("error"):
+                print(f"[{r['device']} error] {r['error']}", file=sys.stderr)
+        print(
+            f"[brocode exec] {fleet['succeeded']}/{fleet['total']} device(s) succeeded",
+            file=sys.stderr,
+        )
+        return 0 if fleet.get("ok") else 1
+
     res = core.exec_on_device(
         cmd=command,
         device=args.device,
@@ -77,6 +116,9 @@ def cmd_exec(args: argparse.Namespace) -> int:
         timeout_sec=args.timeout,
         keep_background=args.bg,
     )
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+        return int(res.get("exitCode", 0 if res.get("ok", False) else 1))
     if res.get("stdout"):
         sys.stdout.write(res["stdout"])
     if res.get("stderr"):
@@ -118,12 +160,85 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_push(args: argparse.Namespace) -> int:
+    if _is_multi_device(args.device, getattr(args, "all", False)):
+        fleet = core.push_to_devices(
+            args.local_path,
+            args.remote_path,
+            devices=args.device,
+            all_devices=bool(getattr(args, "all", False)),
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(fleet, indent=2))
+            return 0 if fleet.get("ok") else 1
+        for r in fleet["results"]:
+            if r.get("ok"):
+                print(
+                    f"  [OK]   {r['device']:<12} -> {r['remotePath']} "
+                    f"({r['filesTransferred']} file(s), {r['compressedBytes']} B, {r['elapsedMs']}ms)"
+                )
+            else:
+                print(f"  [FAIL] {r['device']:<12} -> {r.get('error', 'unknown error')}", file=sys.stderr)
+        print(f"Pushed to {fleet['succeeded']}/{fleet['total']} device(s): {fleet['remotePath']}")
+        return 0 if fleet.get("ok") else 1
+
     res = core.push_to_device(args.local_path, args.remote_path, device=args.device)
+    if getattr(args, "json", False):
+        print(json.dumps(res, indent=2))
+        return 0
     print(
         f"Pushed {res['filesTransferred']} file(s) ({res['compressedBytes']} B compressed) "
         f"to {res['device']}:{res['remotePath']}"
     )
     return 0
+
+
+def cmd_reverse(args: argparse.Namespace) -> int:
+    if not args.list and not args.remove_all and args.remote_port is None:
+        print(
+            "Usage: brocode reverse <remote_port> [local_port] [-d <dev|d1,d2|all> | --all]\n"
+            "       brocode reverse --list [-d <dev> | --all]\n"
+            "       brocode reverse --remove <remote_port> [-d <dev> | --all]\n"
+            "       brocode reverse --remove-all [-d <dev> | --all]",
+            file=sys.stderr,
+        )
+        return 2
+
+    fleet = core.reverse_ports(
+        remote_port=args.remote_port,
+        local_port=args.local_port,
+        devices=args.device,
+        all_devices=bool(args.all),
+        remove=bool(args.remove),
+        remove_all=bool(args.remove_all),
+        list_only=bool(args.list),
+    )
+    if args.json:
+        print(json.dumps(fleet, indent=2))
+        return 0 if fleet.get("ok") else 1
+
+    for r in fleet["results"]:
+        if not r.get("ok"):
+            print(f"  [FAIL] {r['device']:<12} {r.get('error', 'unknown error')}", file=sys.stderr)
+            continue
+        act = r.get("action")
+        if act == "list":
+            fwds = r.get("forwards", [])
+            print(f"[{r['device']} · {r['deviceModel']}] active adb reverse tunnels:")
+            if not fwds:
+                print("  (none)")
+            else:
+                for f in fwds:
+                    if "remote" in f and "local" in f:
+                        print(f"  Android {f['remote']} -> PC {f['local']}")
+                    else:
+                        print(f"  {f.get('raw', '')}")
+        elif act == "remove":
+            print(f"  [OK]   {r['device']:<12} removed reverse tcp:{r['remotePort']}")
+        elif act == "remove_all":
+            print(f"  [OK]   {r['device']:<12} removed all reverse tunnels")
+        else:
+            print(f"  [OK]   {r['device']:<12} Android {r['androidEndpoint']} -> PC {r['pcEndpoint']}")
+    return 0 if fleet.get("ok") else 1
 
 
 def cmd_pull(args: argparse.Namespace) -> int:
@@ -224,6 +339,13 @@ _MIC_LOCAL_PORT = 14389
 
 def _find_pactl() -> str | None:
     for p in ("/usr/bin/pactl", shutil.which("pactl")):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def _find_parec() -> str | None:
+    for p in ("/usr/bin/parec", shutil.which("parec")):
         if p and os.path.isfile(p):
             return p
     return None
@@ -672,6 +794,524 @@ def cmd_mic(args: argparse.Namespace) -> int:
     raise ValueError(f"Unknown mic action: {action}")
 
 
+# ---------------------------------------------------------------------------
+# Universal PC -> Android Virtual Speaker (`brocode speaker`) & 2-Way (`brocode audio`)
+# ---------------------------------------------------------------------------
+
+_SPEAKER_STATE_DIR = Path.home() / ".cache" / "brocode-speaker"
+_SPEAKER_SINK_NAME = "brocode_speaker"
+_SPEAKER_UNIT_NAME = "brocode-speaker-streamer"
+_SPEAKER_LOCAL_PORT = 14390
+
+
+def _move_all_sink_inputs(pactl: str, target_sink: str) -> None:
+    rc, out, _ = core._run_cmd([pactl, "list", "short", "sink-inputs"], timeout=4.0)
+    if rc != 0:
+        return
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if parts and parts[0].strip().isdigit():
+            core._run_cmd([pactl, "move-sink-input", parts[0].strip(), target_sink], timeout=3.0)
+
+
+def _stream_speaker_pcm(
+    host: str,
+    port: int,
+    rate: int,
+    channels: int,
+    volume: float,
+    read_chunk,
+) -> dict:
+    sock = socket.create_connection((host, port), timeout=6.0)
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        req = (
+            f"POST /api/audio/play?rate={rate}&channels={channels}&format=s16le&volume={volume:.3f} HTTP/1.1\r\n"
+            f"Host: {host}\r\n"
+            "X-BroCode-Client: cli\r\n"
+            "Content-Type: audio/pcm\r\n"
+            "Connection: close\r\n\r\n"
+        ).encode("ascii")
+        sock.sendall(req)
+
+        while True:
+            chunk = read_chunk()
+            if not chunk:
+                break
+            sock.sendall(chunk)
+
+        try:
+            sock.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+        sock.settimeout(4.0)
+        resp_raw = bytearray()
+        while True:
+            try:
+                data = sock.recv(2048)
+            except socket.timeout:
+                break
+            if not data:
+                break
+            resp_raw.extend(data)
+            if len(resp_raw) > 16384:
+                break
+        if b"\r\n\r\n" in resp_raw:
+            sep = resp_raw.index(b"\r\n\r\n")
+            body = resp_raw[sep + 4 :].decode("utf-8", errors="replace").strip()
+            if body:
+                try:
+                    return json.loads(body)
+                except Exception:
+                    pass
+        return {}
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+
+def _cmd_speaker_daemon(args: argparse.Namespace) -> int:
+    import select
+    import signal
+
+    parec = _find_parec()
+    if not parec:
+        raise RuntimeError("parec not found (install pulseaudio-utils or pipewire-pulse).")
+
+    running = [True]
+
+    def _on_stop(_sig: int, _frame: object) -> None:
+        running[0] = False
+
+    signal.signal(signal.SIGTERM, _on_stop)
+    signal.signal(signal.SIGINT, _on_stop)
+
+    ssh_proc: subprocess.Popen | None = None
+    parec_proc: subprocess.Popen | None = None
+    chunk_bytes = max(1024, min(8192, int(args.rate) * int(args.channels) * 2 * max(10, int(args.latency_ms)) // 1000))
+    # Align chunk size to frame boundary (channels * 2 bytes per s16le sample)
+    frame_bytes = int(args.channels) * 2
+    chunk_bytes = max(frame_bytes, (chunk_bytes // frame_bytes) * frame_bytes)
+
+    try:
+        while running[0]:
+            try:
+                if args.transport in ("adb", "ssh") and (ssh_proc is None or ssh_proc.poll() is not None):
+                    ssh_proc = _open_mic_tunnel(
+                        args.transport,
+                        args.target,
+                        args.local_port,
+                        ssh_port=args.ssh_port,
+                        ssh_user=args.ssh_user,
+                    )
+                host = "127.0.0.1" if args.transport in ("adb", "ssh") else args.target
+                port = args.local_port if args.transport in ("adb", "ssh") else core.BRIDGE_PORT
+
+                parec_cmd = [
+                    parec,
+                    "--raw",
+                    "--format=s16le",
+                    f"--rate={args.rate}",
+                    f"--channels={args.channels}",
+                    f"--latency-msec={args.latency_ms}",
+                    "-d",
+                    f"{args.sink}.monitor",
+                ]
+                parec_proc = subprocess.Popen(
+                    parec_cmd,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                )
+                assert parec_proc.stdout is not None
+                out_fd = parec_proc.stdout.fileno()
+
+                def _read_parec() -> bytes:
+                    while running[0]:
+                        rlist, _, _ = select.select([out_fd], [], [], 0.25)
+                        if rlist:
+                            data = os.read(out_fd, chunk_bytes)
+                            return data
+                        if parec_proc is not None and parec_proc.poll() is not None:
+                            return b""
+                    return b""
+
+                _stream_speaker_pcm(host, port, int(args.rate), int(args.channels), float(args.volume), _read_parec)
+            except Exception as e:
+                if not running[0]:
+                    break
+                sys.stderr.write(f"[brocode speaker] reconnecting ({e})...\n")
+                sys.stderr.flush()
+                if ssh_proc is not None:
+                    try:
+                        ssh_proc.terminate()
+                    except OSError:
+                        pass
+                    ssh_proc = None
+            finally:
+                if parec_proc is not None:
+                    try:
+                        parec_proc.terminate()
+                        parec_proc.wait(timeout=2)
+                    except Exception:
+                        try:
+                            parec_proc.kill()
+                        except OSError:
+                            pass
+                    parec_proc = None
+            if running[0]:
+                time.sleep(1.0)
+    finally:
+        if ssh_proc is not None:
+            try:
+                ssh_proc.terminate()
+            except OSError:
+                pass
+    return 0
+
+
+def _cmd_speaker_stop(quiet: bool = False) -> int:
+    _SPEAKER_STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if shutil.which("systemctl"):
+        core._run_cmd(["systemctl", "--user", "stop", _SPEAKER_UNIT_NAME], timeout=5.0)
+        core._run_cmd(["systemctl", "--user", "reset-failed", _SPEAKER_UNIT_NAME], timeout=5.0)
+
+    state_file = _SPEAKER_STATE_DIR / "state.json"
+    state: dict = {}
+    if state_file.is_file():
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+
+    pid = state.get("pid")
+    if isinstance(pid, int) and pid > 1:
+        try:
+            os.kill(pid, 15)
+        except OSError:
+            pass
+
+    pactl = _find_pactl()
+    if pactl:
+        prev_sink = state.get("prev_sink")
+        if prev_sink:
+            core._run_cmd([pactl, "set-default-sink", prev_sink], timeout=4.0)
+            _move_all_sink_inputs(pactl, prev_sink)
+        mod_id = state.get("module_id")
+        if mod_id:
+            core._run_cmd([pactl, "unload-module", str(mod_id)], timeout=4.0)
+        rc, out, _ = core._run_cmd([pactl, "list", "short", "modules"], timeout=4.0)
+        if rc == 0:
+            for line in out.splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 3 and parts[1] == "module-null-sink" and _SPEAKER_SINK_NAME in parts[2]:
+                    core._run_cmd([pactl, "unload-module", parts[0]], timeout=4.0)
+
+    if state.get("transport") == "adb" and state.get("target"):
+        core._run_cmd(
+            ["adb", "-s", str(state["target"]), "forward", "--remove", f"tcp:{state.get('local_port', _SPEAKER_LOCAL_PORT)}"],
+            timeout=4.0,
+        )
+
+    try:
+        state_file.unlink()
+    except OSError:
+        pass
+
+    if not quiet:
+        cur_default = ""
+        if pactl:
+            _, out, _ = core._run_cmd([pactl, "get-default-sink"], timeout=4.0)
+            cur_default = out.strip()
+        print(f"[brocode speaker] Stopped. Default PC speaker: {cur_default or 'system default'}")
+    return 0
+
+
+def _cmd_speaker_start(args: argparse.Namespace) -> int:
+    if not sys.platform.startswith("linux"):
+        print(
+            "Virtual OS speaker creation ('brocode speaker start') is native on Linux (PulseAudio / PipeWire-Pulse).\n"
+            "On Windows/macOS, pipe raw s16le PCM to 'brocode speaker play' (e.g. from ffmpeg / VB-Cable / BlackHole).",
+            file=sys.stderr,
+        )
+        return 1
+
+    pactl = _find_pactl()
+    if not pactl:
+        raise RuntimeError("pactl not found (install pulseaudio-utils or pipewire-pulse).")
+    if not _find_parec():
+        raise RuntimeError("parec not found (install pulseaudio-utils or pipewire-pulse).")
+
+    _cmd_speaker_stop(quiet=True)
+    _SPEAKER_STATE_DIR.mkdir(parents=True, exist_ok=True)
+
+    rate = max(8000, min(48000, int(args.rate)))
+    channels = 2 if int(args.channels) >= 2 else 1
+    volume = max(0.0, min(1.0, float(args.volume)))
+    latency_ms = max(10, min(250, int(args.latency_ms)))
+
+    if args.ssh:
+        transport = "ssh"
+        target = args.ssh.strip()
+        label = f"ssh://{args.ssh_user}@{target}:{args.ssh_port}"
+        test_proc = _open_mic_tunnel("ssh", target, _SPEAKER_LOCAL_PORT, ssh_port=args.ssh_port, ssh_user=args.ssh_user)
+        if test_proc is not None:
+            test_proc.terminate()
+            try:
+                test_proc.wait(timeout=3)
+            except Exception:
+                test_proc.kill()
+    else:
+        dev = core.resolve_device(args.device)
+        core.ensure_bridge_running(dev)
+        transport = dev["transport"]
+        target = dev["serial"] if transport == "adb" else dev["lanIp"]
+        label = f"{dev['alias']} ({dev['deviceModel']} · {target})"
+        if transport == "adb":
+            _open_mic_tunnel("adb", target, _SPEAKER_LOCAL_PORT)
+
+    _, prev_out, _ = core._run_cmd([pactl, "get-default-sink"], timeout=4.0)
+    prev_sink = prev_out.strip()
+    if prev_sink == _SPEAKER_SINK_NAME:
+        prev_sink = ""
+
+    rc, mod_out, mod_err = core._run_cmd(
+        [
+            pactl,
+            "load-module",
+            "module-null-sink",
+            f"sink_name={_SPEAKER_SINK_NAME}",
+            "format=s16le",
+            f"rate={rate}",
+            f"channels={channels}",
+            "sink_properties=device.description=BroCode_Android_Speaker",
+        ],
+        timeout=6.0,
+    )
+    if rc != 0:
+        raise RuntimeError(f"Failed to load PulseAudio module-null-sink: {mod_err.strip()}")
+    mod_id = mod_out.strip()
+
+    core._run_cmd([pactl, "set-sink-mute", _SPEAKER_SINK_NAME, "0"], timeout=4.0)
+    core._run_cmd([pactl, "set-sink-volume", _SPEAKER_SINK_NAME, "100%"], timeout=4.0)
+    core._run_cmd([pactl, "set-default-sink", _SPEAKER_SINK_NAME], timeout=4.0)
+    _move_all_sink_inputs(pactl, _SPEAKER_SINK_NAME)
+
+    daemon_cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "speaker",
+        "_daemon",
+        "--transport", transport,
+        "--target", target,
+        "--local-port", str(_SPEAKER_LOCAL_PORT),
+        "--ssh-port", str(args.ssh_port),
+        "--ssh-user", args.ssh_user,
+        "--rate", str(rate),
+        "--channels", str(channels),
+        "--volume", f"{volume:.3f}",
+        "--latency-ms", str(latency_ms),
+        "--sink", _SPEAKER_SINK_NAME,
+    ]
+
+    pid: int | None = None
+    used_systemd = False
+    if shutil.which("systemd-run") and shutil.which("systemctl"):
+        rc_sd, _, _ = core._run_cmd(["systemctl", "--user", "is-system-running"], timeout=3.0)
+        if rc_sd in (0, 1):
+            rc_run, _, _ = core._run_cmd(
+                [
+                    "systemd-run",
+                    "--user",
+                    f"--unit={_SPEAKER_UNIT_NAME}",
+                    "--description=BroCode PC-to-Android Virtual Speaker Streamer",
+                    "--property=Restart=on-failure",
+                    "--property=RestartSec=1",
+                    *daemon_cmd,
+                ],
+                timeout=8.0,
+            )
+            if rc_run == 0:
+                used_systemd = True
+
+    if not used_systemd:
+        log_path = _SPEAKER_STATE_DIR / "streamer.log"
+        with open(log_path, "wb") as lf:
+            proc = subprocess.Popen(
+                daemon_cmd,
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=lf,
+                start_new_session=True,
+            )
+            pid = proc.pid
+
+    state = {
+        "transport": transport,
+        "target": target,
+        "label": label,
+        "local_port": _SPEAKER_LOCAL_PORT,
+        "rate": rate,
+        "channels": channels,
+        "volume": volume,
+        "latency_ms": latency_ms,
+        "module_id": mod_id,
+        "prev_sink": prev_sink,
+        "systemd": used_systemd,
+        "pid": pid,
+    }
+    (_SPEAKER_STATE_DIR / "state.json").write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    time.sleep(0.5)
+    ch_label = "stereo" if channels == 2 else "mono"
+    print(f"[brocode speaker] ACTIVE! Streaming PC audio ({rate}Hz {ch_label} s16le) -> {label} (sink '{_SPEAKER_SINK_NAME}').")
+    print("[brocode speaker] Run 'brocode speaker stop' anytime to restore your PC speakers.")
+    return 0
+
+
+def _cmd_speaker_status() -> int:
+    state_file = _SPEAKER_STATE_DIR / "state.json"
+    state: dict = {}
+    if state_file.is_file():
+        try:
+            state = json.loads(state_file.read_text(encoding="utf-8"))
+        except Exception:
+            state = {}
+
+    running = False
+    detail = "STOPPED"
+    if shutil.which("systemctl"):
+        rc, _, _ = core._run_cmd(["systemctl", "--user", "is-active", "--quiet", _SPEAKER_UNIT_NAME], timeout=3.0)
+        if rc == 0:
+            _, pid_out, _ = core._run_cmd(["systemctl", "--user", "show", "-p", "MainPID", "--value", _SPEAKER_UNIT_NAME], timeout=3.0)
+            running = True
+            detail = f"RUNNING (systemd user unit, pid={pid_out.strip()})"
+    if not running and isinstance(state.get("pid"), int):
+        try:
+            os.kill(state["pid"], 0)
+            running = True
+            detail = f"RUNNING (pid={state['pid']})"
+        except OSError:
+            pass
+
+    print(f"Status:             {detail}")
+    print(f"Device:             {state.get('label') or 'none'}")
+    print(f"Transport:          {state.get('transport') or 'none'}")
+    pactl = _find_pactl()
+    if pactl:
+        _, cur, _ = core._run_cmd([pactl, "get-default-sink"], timeout=4.0)
+        print(f"Default PC Speaker: {cur.strip() or 'unknown'}")
+    return 0
+
+
+def _cmd_speaker_play(args: argparse.Namespace) -> int:
+    rate = max(8000, min(48000, int(args.rate)))
+    channels = 2 if int(args.channels) >= 2 else 1
+    volume = max(0.0, min(1.0, float(args.volume)))
+    ssh_proc: subprocess.Popen | None = None
+    local_port: int | None = None
+    serial: str | None = None
+    try:
+        if args.ssh:
+            local_port = core._get_free_port()
+            ssh_proc = _open_mic_tunnel("ssh", args.ssh.strip(), local_port, ssh_port=args.ssh_port, ssh_user=args.ssh_user)
+            host, port = "127.0.0.1", local_port
+        else:
+            dev = core.resolve_device(args.device)
+            core.ensure_bridge_running(dev)
+            if dev["transport"] == "adb":
+                serial = dev["serial"]
+                local_port = core._alloc_adb_forward(serial)
+                host, port = "127.0.0.1", local_port
+            else:
+                host, port = dev["lanIp"], core.BRIDGE_PORT
+
+        stdin_fd = sys.stdin.fileno()
+
+        def _read_stdin() -> bytes:
+            return os.read(stdin_fd, 4096)
+
+        _stream_speaker_pcm(host, port, rate, channels, volume, _read_stdin)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if ssh_proc is not None:
+            try:
+                ssh_proc.terminate()
+            except OSError:
+                pass
+        if serial and local_port:
+            core._run_cmd(["adb", "-s", serial, "forward", "--remove", f"tcp:{local_port}"], timeout=4.0)
+    return 0
+
+
+def cmd_speaker(args: argparse.Namespace) -> int:
+    action = args.speaker_action
+    if action == "start":
+        return _cmd_speaker_start(args)
+    if action == "stop":
+        return _cmd_speaker_stop()
+    if action == "status":
+        return _cmd_speaker_status()
+    if action == "play":
+        return _cmd_speaker_play(args)
+    if action == "_daemon":
+        return _cmd_speaker_daemon(args)
+    raise ValueError(f"Unknown speaker action: {action}")
+
+
+def cmd_audio(args: argparse.Namespace) -> int:
+    action = args.audio_action
+    if action == "start":
+        resolved_device = args.device
+        if not args.ssh:
+            dev = core.resolve_device(args.device)
+            resolved_device = dev["serial"]
+        mic_ns = argparse.Namespace(
+            device=resolved_device,
+            ssh=args.ssh,
+            ssh_port=args.ssh_port,
+            ssh_user=args.ssh_user,
+            rate=args.mic_rate,
+        )
+        rc_mic = _cmd_mic_start(mic_ns)
+        if rc_mic != 0:
+            return rc_mic
+        spk_ns = argparse.Namespace(
+            device=resolved_device,
+            ssh=args.ssh,
+            ssh_port=args.ssh_port,
+            ssh_user=args.ssh_user,
+            rate=args.speaker_rate,
+            channels=args.channels,
+            volume=args.volume,
+            latency_ms=args.latency_ms,
+        )
+        try:
+            rc_spk = _cmd_speaker_start(spk_ns)
+        except Exception:
+            _cmd_mic_stop(quiet=True)
+            raise
+        if rc_spk != 0:
+            _cmd_mic_stop(quiet=True)
+            return rc_spk
+        print("[brocode audio] 2-way headset mode ACTIVE (Android mic + speaker). Run 'brocode audio stop' to restore PC audio.")
+        return 0
+    if action == "stop":
+        _cmd_speaker_stop()
+        _cmd_mic_stop()
+        return 0
+    if action == "status":
+        print("=== Mic (Android -> PC) ===")
+        _cmd_mic_status()
+        print("\n=== Speaker (PC -> Android) ===")
+        _cmd_speaker_status()
+        return 0
+    raise ValueError(f"Unknown audio action: {action}")
+
+
 class _Win32RawConsole:
     """Enables Win32 VT100 raw input/output on Windows 10/11 consoles and restores state on exit."""
 
@@ -984,12 +1624,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_use.add_argument("device", help="Device alias (e.g. oneplus, lenovo), serial, or 'auto'")
     p_use.set_defaults(func=cmd_use)
 
-    p_ex = sub.add_parser("exec", help="Execute a command inside Ubuntu on Android")
-    p_ex.add_argument("-d", "-s", "--device", default=None, help="Target device alias or serial")
+    p_ex = sub.add_parser("exec", help="Execute a command inside Ubuntu on one or all Android devices")
+    p_ex.add_argument("-d", "-s", "--device", default=None, help="Target device alias, serial, 'all', or comma-separated list (e.g. oneplus,lenovo)")
+    p_ex.add_argument("--all", action="store_true", help="Run command in parallel across all discovered BroCode devices")
     p_ex.add_argument("--cwd", default=None, help="Working directory inside Ubuntu")
     p_ex.add_argument("--boost", action="store_true", help="Run with bro-boost (all cores + wake lock)")
     p_ex.add_argument("--bg", action="store_true", help="Keep background processes alive after exit")
     p_ex.add_argument("--timeout", type=int, default=180, help="Timeout in seconds")
+    p_ex.add_argument("--json", action="store_true", help="Print JSON output")
     p_ex.add_argument("command", nargs=argparse.REMAINDER, help="Command to execute")
     p_ex.set_defaults(func=cmd_exec)
 
@@ -1004,11 +1646,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_run.add_argument("command", nargs=argparse.REMAINDER, help="Build command to execute")
     p_run.set_defaults(func=cmd_run)
 
-    p_push = sub.add_parser("push", help="Push a local file or directory to Ubuntu on Android")
-    p_push.add_argument("-d", "-s", "--device", default=None)
+    p_push = sub.add_parser("push", help="Push a local file or directory to Ubuntu on one or all Android devices")
+    p_push.add_argument("-d", "-s", "--device", default=None, help="Target device alias, serial, 'all', or comma-separated list (e.g. oneplus,lenovo)")
+    p_push.add_argument("--all", action="store_true", help="Push in parallel to all discovered BroCode devices")
+    p_push.add_argument("--json", action="store_true", help="Print JSON output")
     p_push.add_argument("local_path")
     p_push.add_argument("remote_path")
     p_push.set_defaults(func=cmd_push)
+
+    p_rev = sub.add_parser("reverse", help="Tunnel a PC TCP port to Android via adb reverse (device 127.0.0.1:<port> -> PC 127.0.0.1:<local_port>)")
+    p_rev.add_argument("-d", "-s", "--device", default=None, help="Target device alias, serial, 'all', or comma-separated list")
+    p_rev.add_argument("--all", action="store_true", help="Apply reverse tunnel across all discovered ADB devices in parallel")
+    p_rev.add_argument("--list", action="store_true", help="List active adb reverse forwards")
+    p_rev.add_argument("--remove", action="store_true", help="Remove the reverse forward for <remote_port>")
+    p_rev.add_argument("--remove-all", action="store_true", help="Remove all reverse forwards on target device(s)")
+    p_rev.add_argument("--json", action="store_true", help="Print JSON output")
+    p_rev.add_argument("remote_port", nargs="?", type=int, default=None, help="TCP port on Android (127.0.0.1:<remote_port>)")
+    p_rev.add_argument("local_port", nargs="?", type=int, default=None, help="TCP port on PC (defaults to remote_port)")
+    p_rev.set_defaults(func=cmd_reverse)
 
     p_pull = sub.add_parser("pull", help="Pull a file or directory from Ubuntu on Android")
     p_pull.add_argument("-d", "-s", "--device", default=None)
@@ -1092,6 +1747,70 @@ def build_parser() -> argparse.ArgumentParser:
     p_mic_daemon.add_argument("--rate", type=int, default=16000)
     p_mic_daemon.add_argument("--fifo", required=True)
     p_mic_daemon.set_defaults(func=cmd_mic)
+
+    p_spk = sub.add_parser("speaker", aliases=["spk"], help="Stream PC audio output to any BroCode Android device's speaker/earbuds (ADB or Wi-Fi SSH)")
+    spk_sub = p_spk.add_subparsers(dest="speaker_action", required=True)
+
+    p_spk_start = spk_sub.add_parser("start", help="Start PC -> Android virtual speaker ('brocode_speaker') & set as default output")
+    p_spk_start.add_argument("-d", "-s", "--device", default=None, help="Target BroCode device alias or serial (auto-detects by default)")
+    p_spk_start.add_argument("--ssh", default=None, help="Connect over Wi-Fi SSH IP instead of ADB (e.g. 192.168.1.50)")
+    p_spk_start.add_argument("--ssh-port", type=int, default=8022, help="Wi-Fi SSH port (default: 8022)")
+    p_spk_start.add_argument("--ssh-user", default="bro", help="Wi-Fi SSH username (default: bro)")
+    p_spk_start.add_argument("--rate", type=int, default=48000, help="Sample rate in Hz (default: 48000)")
+    p_spk_start.add_argument("--channels", type=int, default=2, choices=[1, 2], help="Channels: 1=mono, 2=stereo (default: 2)")
+    p_spk_start.add_argument("--volume", type=float, default=1.0, help="Playback volume 0.0-1.0 (default: 1.0)")
+    p_spk_start.add_argument("--latency-ms", type=int, default=40, help="PulseAudio capture buffer latency in ms (default: 40)")
+    p_spk_start.set_defaults(func=cmd_speaker)
+
+    p_spk_stop = spk_sub.add_parser("stop", help="Stop PC -> Android speaker stream & restore original PC default speaker")
+    p_spk_stop.set_defaults(func=cmd_speaker)
+
+    p_spk_status = spk_sub.add_parser("status", help="Show PC -> Android virtual speaker status")
+    p_spk_status.set_defaults(func=cmd_speaker)
+
+    p_spk_play = spk_sub.add_parser("play", help="Stream raw s16le PCM from stdin to Android speaker/earbuds (Windows / macOS / Linux)")
+    p_spk_play.add_argument("-d", "-s", "--device", default=None, help="Target BroCode device alias or serial")
+    p_spk_play.add_argument("--ssh", default=None, help="Connect over Wi-Fi SSH IP instead of ADB")
+    p_spk_play.add_argument("--ssh-port", type=int, default=8022)
+    p_spk_play.add_argument("--ssh-user", default="bro")
+    p_spk_play.add_argument("--rate", type=int, default=48000)
+    p_spk_play.add_argument("--channels", type=int, default=2, choices=[1, 2])
+    p_spk_play.add_argument("--volume", type=float, default=1.0)
+    p_spk_play.set_defaults(func=cmd_speaker)
+
+    p_spk_daemon = spk_sub.add_parser("_daemon", help=argparse.SUPPRESS)
+    p_spk_daemon.add_argument("--transport", required=True)
+    p_spk_daemon.add_argument("--target", required=True)
+    p_spk_daemon.add_argument("--local-port", type=int, required=True)
+    p_spk_daemon.add_argument("--ssh-port", type=int, default=8022)
+    p_spk_daemon.add_argument("--ssh-user", default="bro")
+    p_spk_daemon.add_argument("--rate", type=int, default=48000)
+    p_spk_daemon.add_argument("--channels", type=int, default=2)
+    p_spk_daemon.add_argument("--volume", type=float, default=1.0)
+    p_spk_daemon.add_argument("--latency-ms", type=int, default=40)
+    p_spk_daemon.add_argument("--sink", required=True)
+    p_spk_daemon.set_defaults(func=cmd_speaker)
+
+    p_aud = sub.add_parser("audio", aliases=["headset"], help="2-way PC <-> Android headset mode (both virtual mic + virtual speaker in one command)")
+    aud_sub = p_aud.add_subparsers(dest="audio_action", required=True)
+
+    p_aud_start = aud_sub.add_parser("start", help="Start both Android mic -> PC and PC audio -> Android speaker together")
+    p_aud_start.add_argument("-d", "-s", "--device", default=None, help="Target BroCode device alias or serial (auto-detects by default)")
+    p_aud_start.add_argument("--ssh", default=None, help="Connect over Wi-Fi SSH IP instead of ADB (e.g. 192.168.1.50)")
+    p_aud_start.add_argument("--ssh-port", type=int, default=8022, help="Wi-Fi SSH port (default: 8022)")
+    p_aud_start.add_argument("--ssh-user", default="bro", help="Wi-Fi SSH username (default: bro)")
+    p_aud_start.add_argument("--mic-rate", type=int, default=16000, help="Mic sample rate in Hz (default: 16000)")
+    p_aud_start.add_argument("--speaker-rate", "--rate", dest="speaker_rate", type=int, default=48000, help="Speaker sample rate in Hz (default: 48000)")
+    p_aud_start.add_argument("--channels", type=int, default=2, choices=[1, 2], help="Speaker channels: 1=mono, 2=stereo (default: 2)")
+    p_aud_start.add_argument("--volume", type=float, default=1.0, help="Speaker volume 0.0-1.0 (default: 1.0)")
+    p_aud_start.add_argument("--latency-ms", type=int, default=40, help="Speaker capture buffer latency in ms (default: 40)")
+    p_aud_start.set_defaults(func=cmd_audio)
+
+    p_aud_stop = aud_sub.add_parser("stop", help="Stop both virtual mic and virtual speaker & restore PC audio")
+    p_aud_stop.set_defaults(func=cmd_audio)
+
+    p_aud_status = aud_sub.add_parser("status", help="Show both Android mic and speaker status")
+    p_aud_status.set_defaults(func=cmd_audio)
 
     return p
 

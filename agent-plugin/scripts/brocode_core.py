@@ -475,33 +475,54 @@ def discover_devices(scan_lan: bool = False) -> list[dict[str, Any]]:
         )
 
     # 2. Known/scanned LAN IPs reachable via HTTP bridge even when ADB is offline
-    for ip in cfg.get("known_ips", []):
-        if ip in seen_ips:
-            continue
-        health = _probe_http_bridge(ip, BRIDGE_PORT, timeout=1.0)
-        if not health:
-            continue
-        seen_ips.add(ip)
-        model = health.get("deviceModel") or ip
-        alias = unique_alias(_derive_alias(model, ip, cfg))
-        discovered.append(
-            {
-                "alias": alias,
-                "serial": ip,
-                "transport": "http",
-                "lanIp": ip,
-                "bridgeOnline": True,
-                "deviceModel": model,
-                "androidRelease": health.get("androidRelease"),
-                "cpus": health.get("cpus"),
-                "totalMemMb": health.get("totalMemMb"),
-                "availMemMb": health.get("availMemMb"),
-                "freeDiskGb": health.get("freeDiskGb"),
-                "agyInstalled": health.get("agyInstalled"),
-                "storageLinked": health.get("storageLinked"),
-                "isDefault": cfg.get("default_device") in (alias, ip),
-            }
+    # Only probe IPs on currently active local subnets (plus loopback), and probe them in parallel
+    # so stale IPs from previous Wi-Fi networks/hotspots never add seconds of sequential timeouts.
+    active_subnets = set(_local_ipv4_subnets())
+    lan_candidates = [
+        ip
+        for ip in cfg.get("known_ips", [])
+        if ip not in seen_ips
+        and (
+            not active_subnets
+            or ip.startswith("127.")
+            or ".".join(str(ip).split(".")[:3]) in active_subnets
         )
+    ]
+    if lan_candidates:
+        def _probe_lan(ip: str) -> tuple[str, dict[str, Any]] | None:
+            if not _probe_tcp(ip, BRIDGE_PORT, timeout=0.2):
+                return None
+            h = _probe_http_bridge(ip, BRIDGE_PORT, timeout=0.8)
+            return (ip, h) if h else None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, len(lan_candidates))) as ex:
+            for res in ex.map(_probe_lan, lan_candidates):
+                if res is None:
+                    continue
+                ip, health = res
+                if ip in seen_ips:
+                    continue
+                seen_ips.add(ip)
+                model = health.get("deviceModel") or ip
+                alias = unique_alias(_derive_alias(model, ip, cfg))
+                discovered.append(
+                    {
+                        "alias": alias,
+                        "serial": ip,
+                        "transport": "http",
+                        "lanIp": ip,
+                        "bridgeOnline": True,
+                        "deviceModel": model,
+                        "androidRelease": health.get("androidRelease"),
+                        "cpus": health.get("cpus"),
+                        "totalMemMb": health.get("totalMemMb"),
+                        "availMemMb": health.get("availMemMb"),
+                        "freeDiskGb": health.get("freeDiskGb"),
+                        "agyInstalled": health.get("agyInstalled"),
+                        "storageLinked": health.get("storageLinked"),
+                        "isDefault": cfg.get("default_device") in (alias, ip),
+                    }
+                )
 
     # Remember discovered LAN IPs for future offline-ADB resilience
     new_ips = [d["lanIp"] for d in discovered if d.get("lanIp") and not str(d["lanIp"]).startswith("127.")]
@@ -544,6 +565,80 @@ def resolve_device(selector: str | None = None, scan_if_missing: bool = True) ->
     pool = online or devices
     pool.sort(key=lambda d: (d.get("totalMemMb") or 0, d.get("cpus") or 0), reverse=True)
     return pool[0]
+
+
+def _match_device_from_list(devices: list[dict[str, Any]], selector: str) -> dict[str, Any]:
+    low = selector.strip().lower()
+    for d in devices:
+        if d["alias"].lower() == low or d["serial"].lower() == low or (d.get("lanIp") or "").lower() == low:
+            return d
+    for d in devices:
+        if low in d["deviceModel"].lower() or low in d["alias"].lower() or low in d["serial"].lower():
+            return d
+    avail = ", ".join(f"{d['alias']} ({d['deviceModel']})" for d in devices)
+    raise RuntimeError(f"Device '{selector}' not found. Online BroCode devices: {avail}")
+
+
+def resolve_devices(
+    devices: list[str] | str | None = None,
+    all_devices: bool = False,
+    scan_if_missing: bool = True,
+) -> list[dict[str, Any]]:
+    """
+    Resolves one or more target BroCode Linux devices in a single discovery pass.
+    Supports all_devices=True, selector='all', comma-separated aliases ('oneplus,lenovo'),
+    a list of selectors, or None (single default/fastest device).
+    """
+    selectors: list[str] = []
+    want_all = bool(all_devices)
+    if isinstance(devices, str):
+        raw_parts = [p.strip() for p in devices.split(",") if p.strip()]
+        if len(raw_parts) == 1 and raw_parts[0].lower() == "all":
+            want_all = True
+        else:
+            selectors = raw_parts
+    elif isinstance(devices, list):
+        for item in devices:
+            for p in str(item).split(","):
+                p = p.strip()
+                if not p:
+                    continue
+                if p.lower() == "all":
+                    want_all = True
+                else:
+                    selectors.append(p)
+
+    if not want_all and not selectors:
+        return [resolve_device(None, scan_if_missing=scan_if_missing)]
+    if not want_all and len(selectors) == 1:
+        return [resolve_device(selectors[0], scan_if_missing=scan_if_missing)]
+
+    found = discover_devices(scan_lan=False)
+    if not found and scan_if_missing:
+        found = discover_devices(scan_lan=True)
+    if not found:
+        raise RuntimeError(
+            "No BroCode Linux Android devices found. Ensure BroCode Linux is open on your phone/tablet "
+            "and connected over USB, Wireless ADB, or the same Wi-Fi network."
+        )
+
+    if want_all:
+        # Sort online devices first, then by RAM/CPU descending for deterministic ordering
+        ordered = sorted(
+            found,
+            key=lambda d: (bool(d.get("bridgeOnline")), d.get("totalMemMb") or 0, d.get("cpus") or 0),
+            reverse=True,
+        )
+        return ordered
+
+    selected: list[dict[str, Any]] = []
+    seen_serials: set[str] = set()
+    for sel in selectors:
+        dev = _match_device_from_list(found, sel)
+        if dev["serial"] not in seen_serials:
+            seen_serials.add(dev["serial"])
+            selected.append(dev)
+    return selected
 
 
 _WAKE_LOCKS_GUARD = threading.Lock()
@@ -672,28 +767,95 @@ def exec_on_device(
     return res
 
 
-def push_to_device(
-    local_path: str,
-    remote_path: str,
-    device: str | None = None,
-    excludes: set[str] | None = None,
-    _resolved_dev: dict[str, Any] | None = None,
+def exec_on_devices(
+    cmd: str,
+    devices: list[str] | str | None = None,
+    all_devices: bool = True,
+    cwd: str | None = None,
+    boost: bool = False,
+    timeout_sec: int = 180,
+    keep_background: bool = False,
+    _resolved_devs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Pushes a local file or directory into Ubuntu on the device (via chunked base64 tar over HTTP bridge)."""
+    """Executes a command in parallel across multiple (or all) BroCode Linux devices."""
+    if not cmd or not cmd.strip():
+        raise ValueError("Command must not be empty.")
+    devs = (
+        _resolved_devs
+        if _resolved_devs is not None
+        else resolve_devices(devices=devices, all_devices=all_devices)
+    )
+
+    def _run_one(dev: dict[str, Any]) -> dict[str, Any]:
+        t0 = time.monotonic()
+        try:
+            res = exec_on_device(
+                cmd=cmd,
+                cwd=cwd,
+                boost=boost,
+                timeout_sec=timeout_sec,
+                keep_background=keep_background,
+                _resolved_dev=dev,
+            )
+            elapsed_ms = int((time.monotonic() - t0) * 1000)
+            exit_code = int(res.get("exitCode", 0 if res.get("ok", False) else 1))
+            return {
+                "device": dev["alias"],
+                "deviceModel": dev["deviceModel"],
+                "serial": dev["serial"],
+                "ok": bool(res.get("ok", exit_code == 0)) and exit_code == 0,
+                "exitCode": exit_code,
+                "stdout": res.get("stdout", ""),
+                "stderr": res.get("stderr", ""),
+                "elapsedMs": elapsed_ms,
+                **({"error": res["error"]} if res.get("error") else {}),
+            }
+        except Exception as e:
+            return {
+                "device": dev["alias"],
+                "deviceModel": dev["deviceModel"],
+                "serial": dev["serial"],
+                "ok": False,
+                "exitCode": 1,
+                "stdout": "",
+                "stderr": "",
+                "elapsedMs": int((time.monotonic() - t0) * 1000),
+                "error": str(e),
+            }
+
+    max_workers = max(1, min(16, len(devs)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        results = list(pool.map(_run_one, devs))
+
+    succeeded = sum(1 for r in results if r["ok"])
+    failed = len(results) - succeeded
+    return {
+        "ok": failed == 0,
+        "total": len(results),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }
+
+
+def _pack_push_archive(
+    local_path: str,
+    excludes: set[str] | None = None,
+) -> tuple[bytes, int, bool, str]:
     orig_src = Path(local_path).expanduser()
     src = orig_src.resolve()
     if not src.exists():
         raise FileNotFoundError(f"Local path does not exist: {src}")
 
-    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
     # Explicit push does not drop build/dist unless caller explicitly passes excludes (sync_and_build passes DEFAULT_SYNC_EXCLUDES)
     excl = set() if excludes is None else excludes
 
     buf = io.BytesIO()
     file_count = 0
+    is_file = src.is_file()
     push_name = orig_src.name if orig_src.name else src.name
     with tarfile.open(fileobj=buf, mode="w:gz", compresslevel=4) as tar:
-        if src.is_file():
+        if is_file:
             tar.add(src, arcname=push_name)
             file_count = 1
         else:
@@ -712,8 +874,18 @@ def push_to_device(
                     tar.add(fp, arcname=arc)
                     file_count += 1
 
-    tar_bytes = buf.getvalue()
-    remote_tmp = f"/tmp/bro_push_{int(time.time() * 1000)}_{os.getpid()}.tar.gz"
+    return buf.getvalue(), file_count, is_file, push_name
+
+
+def _upload_tar_to_device(
+    dev: dict[str, Any],
+    tar_bytes: bytes,
+    file_count: int,
+    is_file: bool,
+    push_name: str,
+    remote_path: str,
+) -> dict[str, Any]:
+    remote_tmp = f"/tmp/bro_push_{int(time.time() * 1000)}_{os.getpid()}_{threading.get_ident()}.tar.gz"
 
     # Stream in 56 KB raw chunks (~75 KB base64) reusing resolved device (no repeated discovery storm)
     chunk_size = 56 * 1024
@@ -732,7 +904,7 @@ def push_to_device(
             if res.get("exitCode", 1) != 0:
                 raise RuntimeError(f"Chunk upload failed at offset {offset}: {res.get('stderr') or res}")
 
-        if src.is_file():
+        if is_file:
             extract_cmd = (
                 f"if [ -d {shlex.quote(remote_path)} ] || [ {shlex.quote(remote_path)} != {shlex.quote(remote_path.rstrip('/'))} ]; then "
                 f"mkdir -p {shlex.quote(remote_path)} && tar -xzf {shlex.quote(remote_tmp)} -C {shlex.quote(remote_path)}; "
@@ -761,9 +933,238 @@ def push_to_device(
         "ok": True,
         "device": dev["alias"],
         "deviceModel": dev["deviceModel"],
+        "serial": dev["serial"],
         "filesTransferred": file_count,
         "compressedBytes": len(tar_bytes),
         "remotePath": remote_path,
+    }
+
+
+def push_to_device(
+    local_path: str,
+    remote_path: str,
+    device: str | None = None,
+    excludes: set[str] | None = None,
+    _resolved_dev: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Pushes a local file or directory into Ubuntu on the device (via chunked base64 tar over HTTP bridge)."""
+    tar_bytes, file_count, is_file, push_name = _pack_push_archive(local_path, excludes=excludes)
+    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
+    return _upload_tar_to_device(dev, tar_bytes, file_count, is_file, push_name, remote_path)
+
+
+def push_to_devices(
+    local_path: str,
+    remote_path: str,
+    devices: list[str] | str | None = None,
+    all_devices: bool = True,
+    excludes: set[str] | None = None,
+    _resolved_devs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Packs local_path once and pushes it in parallel to multiple (or all) BroCode Linux devices."""
+    tar_bytes, file_count, is_file, push_name = _pack_push_archive(local_path, excludes=excludes)
+    devs = (
+        _resolved_devs
+        if _resolved_devs is not None
+        else resolve_devices(devices=devices, all_devices=all_devices)
+    )
+
+    def _push_one(dev: dict[str, Any]) -> dict[str, Any]:
+        t0 = time.monotonic()
+        try:
+            res = _upload_tar_to_device(dev, tar_bytes, file_count, is_file, push_name, remote_path)
+            res["elapsedMs"] = int((time.monotonic() - t0) * 1000)
+            return res
+        except Exception as e:
+            return {
+                "ok": False,
+                "device": dev["alias"],
+                "deviceModel": dev["deviceModel"],
+                "serial": dev["serial"],
+                "filesTransferred": 0,
+                "compressedBytes": 0,
+                "remotePath": remote_path,
+                "elapsedMs": int((time.monotonic() - t0) * 1000),
+                "error": str(e),
+            }
+
+    max_workers = max(1, min(16, len(devs)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        results = list(pool.map(_push_one, devs))
+
+    succeeded = sum(1 for r in results if r["ok"])
+    failed = len(results) - succeeded
+    return {
+        "ok": failed == 0,
+        "total": len(results),
+        "succeeded": succeeded,
+        "failed": failed,
+        "filesTransferred": file_count,
+        "compressedBytes": len(tar_bytes),
+        "remotePath": remote_path,
+        "results": results,
+    }
+
+
+def _validate_port(port: int, label: str = "port") -> int:
+    try:
+        p = int(port)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"Invalid {label}: {port!r}") from e
+    if p < 1 or p > 65535:
+        raise ValueError(f"{label} must be between 1 and 65535 (got {p}).")
+    return p
+
+
+def reverse_port_on_device(
+    remote_port: int | None = None,
+    local_port: int | None = None,
+    device: str | None = None,
+    remove: bool = False,
+    remove_all: bool = False,
+    list_only: bool = False,
+    _resolved_dev: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    Manages `adb reverse` port tunnels on a BroCode Linux Android device so Android workers
+    can connect to a PC service via `127.0.0.1:<remote_port>` over USB or Wireless ADB.
+    """
+    dev = _resolved_dev if _resolved_dev is not None else resolve_device(device)
+    if dev.get("transport") != "adb":
+        raise RuntimeError(
+            f"Device '{dev['alias']}' is connected via '{dev.get('transport')}' (not ADB). "
+            "adb reverse requires USB or Wireless ADB transport; over Wi-Fi without ADB, "
+            "connect workers to your PC's LAN IP or use an SSH -R tunnel."
+        )
+    serial = dev["serial"]
+
+    if list_only:
+        rc, out, err = _run_cmd(["adb", "-s", serial, "reverse", "--list"], timeout=8.0)
+        if rc != 0:
+            raise RuntimeError(f"adb reverse --list failed on {dev['alias']} ({serial}): {err.strip()}")
+        forwards: list[dict[str, str]] = []
+        for line in out.splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            parts = s.split()
+            if len(parts) >= 3:
+                forwards.append({"remote": parts[1], "local": parts[2]})
+            else:
+                forwards.append({"raw": s})
+        return {
+            "ok": True,
+            "action": "list",
+            "device": dev["alias"],
+            "deviceModel": dev["deviceModel"],
+            "serial": serial,
+            "forwards": forwards,
+        }
+
+    if remove_all:
+        rc, _, err = _run_cmd(["adb", "-s", serial, "reverse", "--remove-all"], timeout=8.0)
+        if rc != 0:
+            raise RuntimeError(f"adb reverse --remove-all failed on {dev['alias']} ({serial}): {err.strip()}")
+        return {
+            "ok": True,
+            "action": "remove_all",
+            "device": dev["alias"],
+            "deviceModel": dev["deviceModel"],
+            "serial": serial,
+        }
+
+    if remote_port is None:
+        raise ValueError("remote_port is required unless list_only=True or remove_all=True.")
+    rport = _validate_port(remote_port, "remote_port")
+
+    if remove:
+        rc, _, err = _run_cmd(["adb", "-s", serial, "reverse", "--remove", f"tcp:{rport}"], timeout=8.0)
+        if rc != 0:
+            raise RuntimeError(f"adb reverse --remove tcp:{rport} failed on {dev['alias']} ({serial}): {err.strip()}")
+        return {
+            "ok": True,
+            "action": "remove",
+            "device": dev["alias"],
+            "deviceModel": dev["deviceModel"],
+            "serial": serial,
+            "remotePort": rport,
+        }
+
+    lport = _validate_port(rport if local_port is None else local_port, "local_port")
+    rc, _, err = _run_cmd(["adb", "-s", serial, "reverse", f"tcp:{rport}", f"tcp:{lport}"], timeout=8.0)
+    if rc != 0:
+        raise RuntimeError(
+            f"adb reverse tcp:{rport} tcp:{lport} failed on {dev['alias']} ({serial}): {err.strip()}"
+        )
+    return {
+        "ok": True,
+        "action": "forward",
+        "device": dev["alias"],
+        "deviceModel": dev["deviceModel"],
+        "serial": serial,
+        "remotePort": rport,
+        "localPort": lport,
+        "androidEndpoint": f"127.0.0.1:{rport}",
+        "pcEndpoint": f"127.0.0.1:{lport}",
+    }
+
+
+def reverse_ports(
+    remote_port: int | None = None,
+    local_port: int | None = None,
+    devices: list[str] | str | None = None,
+    all_devices: bool = False,
+    remove: bool = False,
+    remove_all: bool = False,
+    list_only: bool = False,
+    _resolved_devs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Sets up, lists, or removes `adb reverse` tunnels across one or more BroCode Linux devices in parallel."""
+    # Validate port arguments upfront before spawning workers
+    if not list_only and not remove_all:
+        if remote_port is None:
+            raise ValueError("remote_port is required unless list_only=True or remove_all=True.")
+        _validate_port(remote_port, "remote_port")
+        if not remove and local_port is not None:
+            _validate_port(local_port, "local_port")
+
+    devs = (
+        _resolved_devs
+        if _resolved_devs is not None
+        else resolve_devices(devices=devices, all_devices=all_devices)
+    )
+
+    def _one(dev: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return reverse_port_on_device(
+                remote_port=remote_port,
+                local_port=local_port,
+                remove=remove,
+                remove_all=remove_all,
+                list_only=list_only,
+                _resolved_dev=dev,
+            )
+        except Exception as e:
+            return {
+                "ok": False,
+                "device": dev["alias"],
+                "deviceModel": dev["deviceModel"],
+                "serial": dev["serial"],
+                "error": str(e),
+            }
+
+    max_workers = max(1, min(16, len(devs)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+        results = list(pool.map(_one, devs))
+
+    succeeded = sum(1 for r in results if r["ok"])
+    failed = len(results) - succeeded
+    return {
+        "ok": failed == 0,
+        "total": len(results),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
     }
 
 

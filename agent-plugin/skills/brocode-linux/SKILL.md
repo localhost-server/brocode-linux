@@ -92,12 +92,35 @@ Inside `brocode_exec`, all native BroCode Linux `bro-*` commands are on `PATH`:
 - **Audio & volume:** `bro-audio devices`, `bro-audio test-mic 2`, `bro-volume 50%`, `bro-tts-speak "Build complete"`
 - **Device alerts:** `bro-toast "Done"`, `bro-notification -t "Build" -c "Finished"`, `bro-vibrate 250`, `bro-torch toggle`
 
-## 5. Human Terminal CLI (`brocode`)
+## 5. Multi-Device Fleet & Distributed Compute (Parallel Workers)
+
+When running distributed workloads across multiple Android phones/tablets at once (e.g., parallel RL rollouts, distributed simulations, parameter sweeps, or test sharding against a PC coordinator):
+
+1. **Discover & size the fleet:** Call `brocode_list_devices` (and `brocode_hardware` if needed) to inspect each device's CPU count, RAM, and SoC. Treat mobile fleets as **heterogeneous** — assign more worker threads/environments to flagship devices (e.g. Snapdragon 8 Elite) than mid-range/tablet nodes, or use asynchronous/non-blocking worker rollouts so a slower device never stalls faster ones.
+2. **Tunnel your PC coordinator port to every ADB device (`brocode_reverse`):**
+   - MCP: `brocode_reverse` with `{"action": "forward", "remote_port": 9500, "all_devices": true}`
+   - CLI: `brocode reverse 9500 --all` (or `brocode reverse 9500 9500 -d oneplus,lenovo`)
+   - Every Android worker can now connect to `127.0.0.1:9500` over USB or Wireless ADB — no PC firewall rules, hotspot subnet mismatches, or changing LAN IPs to manage.
+   - Check or clean up tunnels anytime with `brocode reverse --list --all` or `brocode reverse --remove 9500 --all`.
+   - *(Note: `adb reverse` requires USB or Wireless ADB transport. If a device is connected over LAN HTTP/SSH without ADB, connect workers directly to the PC's LAN IP or open an `ssh -R` tunnel.)*
+3. **Deploy worker code/binaries in parallel (packed once, uploaded concurrently):**
+   - MCP: `brocode_push` with `{"local_path": "/path/to/worker", "remote_path": "/home/bro/worker", "all_devices": true}`
+   - CLI: `brocode push --all ./worker /home/bro/worker` (or `-d oneplus,lenovo`)
+4. **Launch or manage workers across the fleet in parallel:**
+   - MCP: `brocode_exec` with `{"all_devices": true, "boost": true, "keep_background": true, "cwd": "/home/bro/worker", "command": "nohup ./worker --coordinator 127.0.0.1:9500 > /tmp/worker.log 2>&1 &"}`
+   - CLI: `brocode exec --all --boost --bg --cwd /home/bro/worker -- "nohup ./worker --coordinator 127.0.0.1:9500 > /tmp/worker.log 2>&1 &"`
+   - Use **`boost: true`** (`bro-boost`) so Android holds CPU/Wi-Fi wake locks during long runs (prevents Doze throttling when screens turn off), and **`keep_background: true`** so PRoot leaves background daemons running after `brocode_exec` returns.
+   - Monitor or stop the entire fleet in one shot: `brocode exec --all "tail -n 20 /tmp/worker.log"` or `brocode exec --all "pkill -f worker || true"`.
+
+## 6. Human Terminal CLI (`brocode`)
 
 If the user runs commands manually from their PC shell (when `scripts/brocode_cli.py` is linked as `brocode`):
 - `brocode devices` / `brocode scan` — list or sweep LAN for BroCode Linux devices
 - `brocode use oneplus` — set persistent default device
-- `brocode exec -d oneplus --boost "uname -a"` — run command
+- `brocode exec -d oneplus --boost "uname -a"` — run command on one device
+- `brocode exec --all "uname -m && nproc"` — run command in parallel across all devices (or `-d oneplus,lenovo`)
+- `brocode push --all ./dist/worker /home/bro/worker` — pack once and push in parallel to all devices
+- `brocode reverse 9500 --all` / `brocode reverse --list --all` / `brocode reverse --remove 9500 --all` — tunnel a PC TCP port to Android `127.0.0.1:9500` across the fleet
 - `brocode run -d oneplus --pull dist/app "GOOS=linux GOARCH=amd64 go build -o dist/app ."` — sync, build, and pull
 - `brocode shell -d oneplus --tab` — open a persistent disconnect-safe `BTab` on Android
 - `brocode tabs -d oneplus` — list open live Android tabs (`Tab1`, `BTab1`, ...)

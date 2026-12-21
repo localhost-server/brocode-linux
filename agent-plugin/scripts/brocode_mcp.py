@@ -49,9 +49,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "brocode_exec",
         "description": (
-            "Execute a shell command inside Ubuntu 24.04 ARM64 on a connected BroCode Linux Android device. "
-            "Supports running compilers, tests, Python/Node/Go/Rust/C toolchains, and native Android bro-* "
-            "hardware commands (bro-gpu, bro-sensor, bro-camera, bro-audio, bro-volume, bro-torch, etc.)."
+            "Execute a shell command inside Ubuntu 24.04 ARM64 on one or multiple connected BroCode Linux Android devices. "
+            "Supports running compilers, tests, distributed workers, Python/Node/Go/Rust/C toolchains, and native Android bro-* "
+            "hardware commands (bro-gpu, bro-sensor, bro-camera, bro-audio, bro-volume, bro-torch, etc.). "
+            "Set all_devices=true or device='all' (or comma-separated aliases like 'oneplus,lenovo') to fan out in parallel across your fleet."
         ),
         "inputSchema": {
             "type": "object",
@@ -62,7 +63,12 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "device": {
                     "type": "string",
-                    "description": "Optional device alias (e.g. 'oneplus', 'lenovo'), serial, or model substring. Omit to auto-select default or fastest online device.",
+                    "description": "Optional device alias (e.g. 'oneplus', 'lenovo'), serial, model substring, 'all', or comma-separated list ('oneplus,lenovo'). Omit to auto-select default or fastest online device.",
+                },
+                "all_devices": {
+                    "type": "boolean",
+                    "description": "Set true to execute in parallel across all discovered BroCode Linux devices.",
+                    "default": False,
                 },
                 "cwd": {
                     "type": "string",
@@ -70,7 +76,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "boost": {
                     "type": "boolean",
-                    "description": "Wrap command with 'bro-boost' to hold Android CPU/Wi-Fi wake lock and all CPU cores for heavy builds.",
+                    "description": "Wrap command with 'bro-boost' to hold Android CPU/Wi-Fi wake lock and all CPU cores for heavy builds or workers.",
                     "default": False,
                 },
                 "timeout_sec": {
@@ -80,7 +86,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "keep_background": {
                     "type": "boolean",
-                    "description": "Set true only when launching persistent background daemons so PRoot keeps child processes alive after exit.",
+                    "description": "Set true only when launching persistent background daemons/workers so PRoot keeps child processes alive after exit.",
                     "default": False,
                 },
             },
@@ -142,7 +148,10 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "brocode_push",
-        "description": "Copy a local PC file or directory into Ubuntu 24.04 on a BroCode Linux Android device.",
+        "description": (
+            "Copy a local PC file or directory into Ubuntu 24.04 on one or multiple BroCode Linux Android devices. "
+            "Set all_devices=true or device='all' (or comma-separated aliases like 'oneplus,lenovo') to pack once and upload in parallel across your fleet."
+        ),
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -156,10 +165,52 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "device": {
                     "type": "string",
-                    "description": "Optional device alias or serial.",
+                    "description": "Optional device alias, serial, 'all', or comma-separated list ('oneplus,lenovo').",
+                },
+                "all_devices": {
+                    "type": "boolean",
+                    "description": "Set true to pack once and push in parallel to all discovered BroCode Linux devices.",
+                    "default": False,
                 },
             },
             "required": ["local_path", "remote_path"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "brocode_reverse",
+        "description": (
+            "Manage `adb reverse` TCP tunnels from Android back to the PC (Android 127.0.0.1:<remote_port> -> PC 127.0.0.1:<local_port>) "
+            "on one or all ADB-connected BroCode Linux devices in parallel. Ideal for distributed workers connecting to a PC coordinator/learner "
+            "without dealing with Wi-Fi firewall or hotspot IP changes."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["forward", "list", "remove", "remove_all"],
+                    "description": "Operation to perform (default 'forward').",
+                    "default": "forward",
+                },
+                "remote_port": {
+                    "type": "integer",
+                    "description": "TCP port exposed on Android loopback (required for 'forward' and 'remove').",
+                },
+                "local_port": {
+                    "type": "integer",
+                    "description": "Target TCP port on the PC (defaults to remote_port when action='forward').",
+                },
+                "device": {
+                    "type": "string",
+                    "description": "Optional device alias, serial, 'all', or comma-separated list ('oneplus,lenovo').",
+                },
+                "all_devices": {
+                    "type": "boolean",
+                    "description": "Set true to apply across all discovered BroCode Linux devices in parallel.",
+                    "default": False,
+                },
+            },
             "additionalProperties": False,
         },
     },
@@ -424,9 +475,22 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> Any:
         return {"ok": True, "count": len(devices), "devices": devices}
 
     if name == "brocode_exec":
+        dev_arg = args.get("device")
+        all_flag = _opt_bool(args, "all_devices", False)
+        is_multi = all_flag or (isinstance(dev_arg, str) and (dev_arg.strip().lower() == "all" or "," in dev_arg))
+        if is_multi:
+            return core.exec_on_devices(
+                cmd=_req_str(args, "command"),
+                devices=dev_arg,
+                all_devices=all_flag,
+                cwd=args.get("cwd"),
+                boost=_opt_bool(args, "boost", False),
+                timeout_sec=_opt_int(args, "timeout_sec", 180),
+                keep_background=_opt_bool(args, "keep_background", False),
+            )
         return core.exec_on_device(
             cmd=_req_str(args, "command"),
-            device=args.get("device"),
+            device=dev_arg,
             cwd=args.get("cwd"),
             boost=_opt_bool(args, "boost", False),
             timeout_sec=_opt_int(args, "timeout_sec", 180),
@@ -446,10 +510,34 @@ def _dispatch_tool(name: str, args: dict[str, Any]) -> Any:
         )
 
     if name == "brocode_push":
+        dev_arg = args.get("device")
+        all_flag = _opt_bool(args, "all_devices", False)
+        is_multi = all_flag or (isinstance(dev_arg, str) and (dev_arg.strip().lower() == "all" or "," in dev_arg))
+        if is_multi:
+            return core.push_to_devices(
+                local_path=_req_str(args, "local_path"),
+                remote_path=_req_str(args, "remote_path"),
+                devices=dev_arg,
+                all_devices=all_flag,
+            )
         return core.push_to_device(
             local_path=_req_str(args, "local_path"),
             remote_path=_req_str(args, "remote_path"),
-            device=args.get("device"),
+            device=dev_arg,
+        )
+
+    if name == "brocode_reverse":
+        action = str(args.get("action") or "forward").strip().lower()
+        if action not in ("forward", "list", "remove", "remove_all"):
+            raise ValueError(f"Invalid action '{action}'; expected 'forward', 'list', 'remove', or 'remove_all'.")
+        return core.reverse_ports(
+            remote_port=args.get("remote_port"),
+            local_port=args.get("local_port"),
+            devices=args.get("device"),
+            all_devices=_opt_bool(args, "all_devices", False),
+            remove=(action == "remove"),
+            remove_all=(action == "remove_all"),
+            list_only=(action == "list"),
         )
 
     if name == "brocode_pull":

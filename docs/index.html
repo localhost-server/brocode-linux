@@ -353,7 +353,7 @@
           <img src="assets/brocode-mcp-offload.gif" alt="BroCode Linux PC AI Agent MCP Plugin (agy and Claude Code) with 8-Core bro-boost Cross-Compile Build Offload" loading="lazy" />
           <div class="sc-body">
             <h3>PC AI Agent MCP Plugin &amp; 8-Core Build Offload</h3>
-            <p>Let <strong>Antigravity (<code>agy</code>)</strong> or <strong>Claude Code</strong> auto-discover your Android devices via 13 native MCP tools, sync workspaces, cross-compile <code>linux/amd64</code> binaries across all cores with <code>bro-boost</code>, and stream artifacts right back to your PC.</p>
+            <p>Let <strong>Antigravity (<code>agy</code>)</strong> or <strong>Claude Code</strong> auto-discover your Android devices via 14 native MCP tools, orchestrate multi-device worker fleets, sync workspaces, cross-compile <code>linux/amd64</code> binaries across all cores with <code>bro-boost</code>, and stream artifacts right back to your PC.</p>
           </div>
         </div>
       </div>
@@ -407,7 +407,7 @@
 
     <section id="agent-plugin">
       <h2>PC AI Agent Plugin (<code>agy</code> &amp; Claude Code)</h2>
-      <p class="sec-sub">Let Antigravity (<code>agy</code>) or Claude Code on your PC use your connected Android phones &amp; tablets natively — disconnect-safe persistent <code>BTab</code>/<code>Tab</code> reconnect, <code>bro-boost</code> build offload (<code>linux/amd64</code> cross-compilation), file sync, and live hardware/GPU control via 13 pure-Python MCP tools.</p>
+      <p class="sec-sub">Let Antigravity (<code>agy</code>) or Claude Code on your PC use your connected Android phones &amp; tablets natively — disconnect-safe persistent <code>BTab</code>/<code>Tab</code> reconnect, parallel multi-device fleet push/exec &amp; reverse port tunneling, <code>bro-boost</code> build offload (<code>linux/amd64</code> cross-compilation), file sync, and live hardware/GPU control via 14 pure-Python MCP tools.</p>
       <div class="features" style="margin-bottom:20px;">
         <div class="card">
           <h3>1. Zero-Effort Setup (Ask Your AI Agent)</h3>
@@ -416,7 +416,7 @@
         </div>
         <div class="card">
           <h3>2. One-Line Install &amp; <code>brocode</code> PC CLI</h3>
-          <p>Auto-detects installed <code>agy</code> and/or <code>claude</code>, installs the shared <code>brocode-linux</code> skill + 13-tool stdio MCP server + <code>~/.local/bin/brocode</code> CLI (or load directly via <code>claude --plugin-dir ./agent-plugin</code>). Pure Python 3 stdlib — zero pip installs.</p>
+          <p>Auto-detects installed <code>agy</code> and/or <code>claude</code>, installs the shared <code>brocode-linux</code> skill + 14-tool stdio MCP server + <code>~/.local/bin/brocode</code> CLI (or load directly via <code>claude --plugin-dir ./agent-plugin</code>). Pure Python 3 stdlib — zero pip installs.</p>
         </div>
       </div>
       <div class="card">
@@ -425,15 +425,20 @@ git clone https://github.com/localhost-server/brocode-linux.git
 ./brocode-linux/agent-plugin/install.sh          # Linux / macOS (or: --agy | --claude | --all | --cli-only)
 .\brocode-linux\agent-plugin\install.ps1         # Windows PowerShell (native, no WSL; or: -Agy | -Claude | -All)
 
-# Quick `brocode` PC CLI usage (same auto-discovery as the 13 brocode_* MCP tools):
+# Quick `brocode` PC CLI usage (same auto-discovery as the 14 brocode_* MCP tools):
 brocode devices                                  # Auto-discover Android devices (USB/Wireless ADB or LAN)
 brocode shell --tab                              # Open a persistent Android BTab (survives PC disconnect)
 brocode tabs                                     # List open live Android tabs (Tab1, BTab1, ...)
 brocode shell --attach BTab1                     # Reconnect to the exact same running tab (or Tab1)
 brocode exec -d oneplus "bro-gpu info"           # Run a one-shot command on a specific device
+brocode push --all ./worker /home/bro/worker     # Pack once &amp; push in parallel to every connected device
+brocode exec --all --boost "nproc"               # Run a command in parallel across your entire fleet
+brocode reverse 9500 --all                       # Tunnel PC :9500 -&gt; Android 127.0.0.1:9500 on all ADB devices
 brocode build --dir . --pull bin/app -- "GOOS=linux GOARCH=amd64 go build -o bin/app ."
 brocode mic start                                # Stream Android mic -> Linux PC virtual mic (ADB or --ssh &lt;ip&gt;)
-brocode mic stop                                 # Stop virtual mic &amp; restore original PC microphone</pre>
+brocode speaker start                            # Stream PC audio -> Android speaker/earbuds (ADB or --ssh &lt;ip&gt;)
+brocode audio start                              # 2-way headset mode: BOTH Android mic + speaker together
+brocode audio stop                               # Stop virtual mic &amp; speaker &amp; restore PC audio defaults</pre>
       </div>
     </section>
 
